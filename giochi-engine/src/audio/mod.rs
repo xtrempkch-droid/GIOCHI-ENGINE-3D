@@ -3,7 +3,7 @@
 pub mod mixer;
 pub mod sound;
 
-pub use mixer::{mixer_version, AudioSystem};
+pub use mixer::{mixer_version, AudioSystem, AUDIO_ENV};
 pub use sound::{
     clamp_volume, effective_volume, Bus, MusicHandle, MusicState, SoundHandle, CHUNK_SIZE,
     LOOPS_INFINITE, MAX_VOLUME, MIXING_CHANNELS, SAMPLE_RATE,

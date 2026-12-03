@@ -44,6 +44,7 @@ add a new ADR that states what it replaces.
 | 037 | 3D is a separate crate, not a render backend | Accepted (supersedes ADR-005) |
 | 038 | GLES 2.0 by default, 3.0 opt-in | Accepted |
 | 039 | 3D uses an opaque engine pointer, unlike the 2D ABI v1 | Accepted |
+| 080 | The ADR-034 image probe is removed by a decode test, at a dated review | Accepted |
 
 ---
 
@@ -2666,3 +2667,45 @@ the mixer (clamping, the master multiplier, `stop_bus` on a silent system) plus 
 round-trip in `rust_ffi.rs`, which sets and reads a bus through a running engine and refuses
 the three out-of-range numbers. `play_sound_on` needs a real device, so the `§4` example is
 illustrative rather than compiled.
+
+---
+
+## ADR-080 — The ADR-034 image probe is removed by a decode test, at a dated review
+
+**Context.** ADR-034 probes `IMG_INIT_PNG` and `IMG_INIT_JPG` separately because
+`IMG_Init` fails as a whole when any requested codec is missing. That workaround is
+correct, but a workaround for a broken image has no natural expiry: left alone it
+becomes permanent debt, and nobody can say whether the condition that justified it
+still exists. The GIOCHI-SYSTEM rules ask for exactly that expiry date (R10), and
+point out the wrong test: `SDL2_image` 2.8+ decodes PNG and JPEG through its embedded
+`stb_image` (`stbi_` symbols), so asking whether `libpng`/`libjpeg` are linked
+answers a different question from the one that matters.
+
+**Decision.** The probe stays until a dated review on **2027-03-31**, and is removed
+only when all three conditions hold:
+
+1. the shipped Giochi OS image declares an `SDL2_image` that decodes both PNG and
+   JPEG through SDL2 itself;
+2. the **decode test** passes: `IMG_Load_RW` of a 1×1 PNG and of a 1×1 JPEG returns
+   a non-null surface without consulting `IMG_INIT_*`; and
+3. the decoder is the embedded one (`stbi_` marker) or an equivalent that is present
+   in the image the device actually runs.
+
+Removal means replacing ADR-034 with a new ADR that records the measurement; the
+old ADR is superseded, never rewritten (the append-only rule of this file). If the
+review date arrives before the image does, the date moves and the reason is written
+here — the probe still does not become permanent by silence.
+
+**Consequences.** `scripts/hardware-check.sh` performs the decode test on the device
+and prints the result, and `docs/regras.md` carries the same condition in the rules
+the team adopted. The BMP twin policy of ADR-036 is independent: BMP remains the
+format that needs no decoder flag and is still what a codec-less image uses.
+
+**Measured (2026-12-02, R35S, Buildroot image, glibc 2.41).** The consequence test
+already passes on today's image: `libSDL2_image` 2.8.4 decodes a 1x1 PNG and a 1x1 JPEG
+through `IMG_Load_RW` with `IMG_Init(0)`, and `nm -D` reports **0** `stbi_` symbols —
+the decoders are linked libraries, not the embedded ones, which satisfies condition 3
+by the "equivalent that is present in the image" clause. The probe still stays until
+the dated review, because the engine also runs on older images and removing it early
+would be the same silent-regression trap it exists to avoid. `giochi-engine --example
+image_probe` is the command that produced this result; `docs/PERF_LOG.md` records it.

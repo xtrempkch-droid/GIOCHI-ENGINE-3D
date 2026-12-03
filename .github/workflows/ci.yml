@@ -122,6 +122,9 @@ jobs:
       - name: Version is consistent
         # Cargo.toml is the source of truth; docs, header, changelog and the path
         # dependency pins must agree with it or a release misreports what it is.
+        # On a tag, the tag itself is checked too: `v0.5.2` shipped a library that
+        # answered `giochi_engine_version() == 0x0005_0001` because the tree said
+        # 0.5.1 and nothing compared the two.
         run: ./scripts/check-version.sh
 
       - name: SDL2 feature forwarding

@@ -18,9 +18,29 @@ uniform vec3 u_camera_position;
 // with the surface colour and removes the diffuse term.
 uniform vec3 u_emissive;
 uniform float u_metallic;
+// Fog (docs/3D.md §5.1). Disabled costs one multiply by zero; enabled costs one length
+// and at most one exp, which is the cheap end of what a Mali-G31 tolerates.
+uniform vec3 u_fog_color;
+uniform float u_fog_start;
+uniform float u_fog_end;
+uniform float u_fog_density;
+uniform float u_fog_enabled;
 
 varying vec3 v_world_normal;
 varying vec3 v_world_position;
+
+float fog_factor() {
+    if (u_fog_enabled < 0.5) {
+        return 0.0;
+    }
+    float distance = length(v_world_position - u_camera_position);
+    if (u_fog_density > 0.0) {
+        float scaled = u_fog_density * distance;
+        return clamp(1.0 - exp(-scaled * scaled), 0.0, 1.0);
+    }
+    float range = max(u_fog_end - u_fog_start, 0.0001);
+    return clamp((distance - u_fog_start) / range, 0.0, 1.0);
+}
 
 void main() {
     vec3 normal = normalize(v_world_normal);
@@ -53,5 +73,6 @@ void main() {
     vec3 direct = surface * u_light_color * diffuse;
     vec3 highlight = tint * u_light_color * specular * u_specular_strength;
 
-    gl_FragColor = vec4(ambient + direct + highlight + u_emissive, u_color.a);
+    vec3 lit = ambient + direct + highlight + u_emissive;
+    gl_FragColor = vec4(mix(lit, u_fog_color, fog_factor()), u_color.a);
 }

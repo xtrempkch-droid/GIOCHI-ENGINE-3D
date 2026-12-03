@@ -50,7 +50,7 @@ use giochi_engine::platform::Platform;
 use giochi_engine_3d::context::{self as context3d, GlesVersion};
 use giochi_engine_3d::math3d::{Camera3D, Color3D, Transform3D, Vec3};
 use giochi_engine_3d::shader::BuiltinShader;
-use giochi_engine_3d::DirectionalLight;
+use giochi_engine_3d::{Bloom, DirectionalLight, Fog};
 use giochi_engine_3d::{Error3D, RenderContext3D};
 
 use crate::state::{self, guard};
@@ -1045,6 +1045,115 @@ pub extern "C" fn giochi_renderer3d_set_light(
     })
 }
 
+/// Replaces the distance fog every built-in shader applies.
+///
+/// Fog is engine state, like the light: it stays in force until it is set again. The
+/// default is **off**, so a caller that never calls this keeps the pre-fog look. `start`
+/// and `end` are distances from the eye for the linear curve; `density > 0` selects the
+/// exponential-squared curve instead. Values are sanitised on entry, so a `NaN` cannot
+/// reach the shader and a degenerate linear range cannot divide by zero.
+///
+/// # Errors
+///
+/// `GIOCHI_ERROR_INVALID_ARGUMENT` if `fog` is NULL; `GIOCHI_ERROR_INVALID_HANDLE` if
+/// `engine` is not the live engine on the calling thread.
+///
+/// # C ABI
+///
+/// ```c
+/// int32_t giochi_renderer3d_set_fog(GiochiEngine3D* engine, const GiochiFog* fog);
+/// ```
+#[no_mangle]
+pub extern "C" fn giochi_renderer3d_set_fog(engine: *mut GiochiEngine3D, fog: *const Fog) -> i32 {
+    guard(codes::INTERNAL, || {
+        let engine = match validate_engine(engine) {
+            Ok(engine) => engine,
+            Err(code) => return code,
+        };
+        if fog.is_null() {
+            state::invalid_argument("fog must not be NULL; build one with the fields of GiochiFog");
+            return codes::INVALID_ARGUMENT;
+        }
+
+        // SAFETY: non-NULL pointer to a caller-provided `#[repr(C)]` value; copied, never
+        // retained. `set_fog` sanitises what it stores.
+        engine.render.set_fog(unsafe { *fog });
+        codes::OK
+    })
+}
+
+/// Enables or disables CPU frustum culling.
+///
+/// Culling is **on** by default: a mesh completely outside the camera's view is skipped
+/// before it reaches `glDrawElements`. A non-zero `enabled` keeps it on, `0` turns it
+/// off for an A/B measurement. The discarded counts are not exposed here yet; the Rust
+/// API reports them with `frame_culled_draws`/`frame_culled_instances`.
+///
+/// # Errors
+///
+/// `GIOCHI_ERROR_INVALID_HANDLE` if `engine` is not the live engine on the calling
+/// thread.
+///
+/// # C ABI
+///
+/// ```c
+/// int32_t giochi_renderer3d_set_frustum_culling(GiochiEngine3D* engine,
+///                                               uint32_t enabled);
+/// ```
+#[no_mangle]
+pub extern "C" fn giochi_renderer3d_set_frustum_culling(
+    engine: *mut GiochiEngine3D,
+    enabled: u32,
+) -> i32 {
+    guard(codes::INTERNAL, || {
+        let engine = match validate_engine(engine) {
+            Ok(engine) => engine,
+            Err(code) => return code,
+        };
+        engine.render.set_frustum_culling(enabled != 0);
+        codes::OK
+    })
+}
+
+/// Enables bloom, or disables it when `bloom` is NULL.
+///
+/// Bloom is the glow around bright surfaces: a half-resolution bright pass, two
+/// separable blur passes and an additive composite. It composes with the render scale
+/// (`GIOCHI_RENDER_SCALE`) in the same final pass. Off by default.
+///
+/// # Errors
+///
+/// `GIOCHI_ERROR_INVALID_HANDLE` if `engine` is not the live engine on the calling
+/// thread. A NULL `bloom` is not an error: it turns the effect off.
+///
+/// # C ABI
+///
+/// ```c
+/// int32_t giochi_renderer3d_set_bloom(GiochiEngine3D* engine,
+///                                     const GiochiBloom* bloom);
+/// ```
+#[no_mangle]
+pub extern "C" fn giochi_renderer3d_set_bloom(
+    engine: *mut GiochiEngine3D,
+    bloom: *const Bloom,
+) -> i32 {
+    guard(codes::INTERNAL, || {
+        let engine = match validate_engine(engine) {
+            Ok(engine) => engine,
+            Err(code) => return code,
+        };
+        // SAFETY: a non-NULL pointer is a caller-provided `#[repr(C)]` value, copied and
+        // never retained; NULL means "off".
+        let bloom = if bloom.is_null() {
+            None
+        } else {
+            Some(unsafe { *bloom })
+        };
+        engine.render.set_bloom(bloom);
+        codes::OK
+    })
+}
+
 // ---- 10.4 drawing -------------------------------------------------------
 
 /// Sets the clear colour and clears colour and depth immediately.
@@ -1299,6 +1408,18 @@ mod tests {
             giochi_renderer3d_set_light(core::ptr::null_mut(), &light),
             codes::INVALID_ARGUMENT
         );
+        assert_eq!(
+            giochi_renderer3d_set_fog(core::ptr::null_mut(), &Fog::default()),
+            codes::INVALID_ARGUMENT
+        );
+        assert_eq!(
+            giochi_renderer3d_set_bloom(core::ptr::null_mut(), core::ptr::null()),
+            codes::INVALID_ARGUMENT
+        );
+        assert_eq!(
+            giochi_renderer3d_set_frustum_culling(core::ptr::null_mut(), 1),
+            codes::INVALID_ARGUMENT
+        );
     }
 
     #[test]
@@ -1359,6 +1480,18 @@ mod tests {
         );
         assert_eq!(
             giochi_renderer3d_set_light(dangling, &DirectionalLight::default()),
+            codes::INVALID_HANDLE
+        );
+        assert_eq!(
+            giochi_renderer3d_set_fog(dangling, &Fog::default()),
+            codes::INVALID_HANDLE
+        );
+        assert_eq!(
+            giochi_renderer3d_set_bloom(dangling, core::ptr::null()),
+            codes::INVALID_HANDLE
+        );
+        assert_eq!(
+            giochi_renderer3d_set_frustum_culling(dangling, 1),
             codes::INVALID_HANDLE
         );
         assert!(

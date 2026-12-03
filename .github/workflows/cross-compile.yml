@@ -109,3 +109,18 @@ jobs:
       - name: Cross-build and inspect the binaries
         # Builds and asserts the produced binaries are AArch64 ELF.
         run: ./scripts/build-aarch64.sh --workspace --all-targets
+
+      - name: Install QEMU and the ARM64 GL/audio runtime
+        # `qemu-user-static` executes the aarch64 ELF; the Mesa packages are what the
+        # `offscreen` SDL driver loads through EGL. Without them `giochi-racer` starts
+        # and dies at `SDL_GL_CreateContext`, which is exactly the regression this gate
+        # exists to catch.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-user-static libegl-mesa0:arm64 libgles2:arm64 libgl1-mesa-dri:arm64
+
+      - name: QEMU AArch64 smoke test
+        # The binaries the previous step produced, run with no display:
+        # giochi-demo on the dummy driver, giochi-racer/gpu_info on offscreen.
+        run: ./scripts/qemu-smoke.sh --frames 30

@@ -33,7 +33,7 @@ pub extern "C" fn giochi_abi_version() -> u32 {
 
 /// Returns the engine version packed as `major << 16 | minor << 8 | patch`.
 ///
-/// For version `0.5.1` this returns `0x0005_0001`.
+/// For version `0.5.3` this returns `0x0005_0003`.
 ///
 /// # C ABI
 ///

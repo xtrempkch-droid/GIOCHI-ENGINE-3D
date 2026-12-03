@@ -114,3 +114,5 @@ exclude = ["GiochiEngine3D", "InstancingBackend"]
 "Transform3D" = "GiochiTransform3D"
 "Camera3D" = "GiochiCamera3D"
 "DirectionalLight" = "GiochiDirectionalLight"
+"Fog" = "GiochiFog"
+"Bloom" = "GiochiBloom"

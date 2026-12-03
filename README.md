@@ -10,7 +10,7 @@ language through a C ABI. **2D** through `sdl2::render`, and **3D** through Open
 over EGL in a separate crate. Primary target: `aarch64-unknown-linux-gnu` (Linux consoles
 with KMSDRM); development on `x86_64-unknown-linux-gnu`.
 
-> **Status: 0.5.1, phase 41 (GIOCHI RACER) delivered.** Phases 0–24: the Growth Pack (hot
+> **Status: 0.5.3, phase 41 (GIOCHI RACER) delivered.** Phases 0–24: the Growth Pack (hot
 > reload, devtools, UI, particles, animation, physics) plus the networking layer; phases
 > 30–40 the **visual editor**; phase 41 the **racer**; and **C ABI v7**. The workspace,
 > the SDL2 platform layer, the fixed-timestep loop, the 2D renderer with opaque texture
@@ -820,6 +820,8 @@ other the way they do: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | [docs/REDE.md](docs/REDE.md) | Networking: protocol, interest management, measurements, what is missing |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, dependency rules, ownership, per-frame order, testing |
 | [docs/C_ABI_CONTRACT.md](docs/C_ABI_CONTRACT.md) | Authoritative C ABI: types, sizes, error codes, functions |
+| [docs/regras.md](docs/regras.md) | Engineering rules adopted from GIOCHI-SYSTEM, with the measured device facts behind them |
+| [docs/CONSUMING.md](docs/CONSUMING.md) | Consuming the engine from another repository: release source archive, git pin, feature combinations |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture decision records |
 | [docs/KMSDRM.md](docs/KMSDRM.md) | Bare-console video: permissions, failures, runtime libs |
 | [docs/REQUISITOS-IMAGEM.md](docs/REQUISITOS-IMAGEM.md) | What the device image must provide, measured, and what it is missing |

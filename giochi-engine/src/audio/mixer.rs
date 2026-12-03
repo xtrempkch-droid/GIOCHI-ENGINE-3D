@@ -94,6 +94,14 @@ impl std::fmt::Debug for MixerAudio {
 /// SDL_mixer initialised for the process, which is what the engine wants.
 struct MixerContext;
 
+/// Environment variable that disables audio without a device.
+///
+/// `GIOCHI_AUDIO=silent` (also `0`/`off`) is what CI and the QEMU smoke use: the
+/// subsystem is not opened at all, `is_available()` is `false`, and the engine takes the
+/// same silent path it takes on a console without a sound card. This is deliberately an
+/// explicit state, not a hidden failure — a load/play still returns an error.
+pub const AUDIO_ENV: &str = "GIOCHI_AUDIO";
+
 impl AudioSystem {
     /// Opens the audio device and initialises SDL2_mixer.
     ///
@@ -102,14 +110,19 @@ impl AudioSystem {
     /// start-up because a CI container has no sound card would make the engine
     /// untestable.
     pub fn new(platform: &crate::platform::Platform) -> Result<AudioSystem, GiochiError> {
-        let audio = match open_mixer(platform) {
-            Ok(audio) => Some(audio),
-            Err(error) => {
-                log::warn!(
-                    "áudio indisponível ({error}); a engine segue em modo silencioso. \
-                     Carregar/tocar som retornará erro."
-                );
-                None
+        let audio = if audio_disabled_by_env() {
+            log::info!("audio disabled by {AUDIO_ENV}; running in silent mode");
+            None
+        } else {
+            match open_mixer(platform) {
+                Ok(audio) => Some(audio),
+                Err(error) => {
+                    log::warn!(
+                        "áudio indisponível ({error}); a engine segue em modo silencioso. \
+                         Carregar/tocar som retornará erro."
+                    );
+                    None
+                }
             }
         };
 
@@ -538,10 +551,22 @@ fn normalise_loops(loops: i32) -> i32 {
 }
 
 /// Opens the audio device and initialises SDL_mixer's decoders.
+/// Whether `GIOCHI_AUDIO` asks for the silent path.
+fn audio_disabled_by_env() -> bool {
+    matches!(
+        std::env::var(AUDIO_ENV).as_deref(),
+        Ok("silent") | Ok("0") | Ok("off")
+    )
+}
+
 fn open_mixer(platform: &crate::platform::Platform) -> Result<MixerAudio, String> {
     let audio = platform
         .audio_subsystem()
         .map_err(|error| error.to_string())?;
+    // The proof that audio works is the driver SDL actually selected, not that a
+    // subsystem opened: `speaker-test` can work while SDL2 fell back to OSS and reports
+    // `dsp: No such audio device`. Print it so `hardware-check.sh` can assert `alsa`.
+    log::info!("audio driver: {}", audio.current_audio_driver());
 
     // SDL_mixer's OGG/MP3 decoders are optional at build time; request the ones we
     // care about and accept whatever the library actually provides.

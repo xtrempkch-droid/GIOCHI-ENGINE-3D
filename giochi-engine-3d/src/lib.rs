@@ -69,8 +69,9 @@ pub use camera::{CameraDirector, CameraKey, CutsceneCamera, Easing, FollowCamera
 pub use error::{Error3D, Result3D};
 pub use particles::BillboardParticleSystem;
 pub use render3d::{
-    sanitise_scale, scaled_size, DirectionalLight, InstancedRenderer, MeshHandle, RenderContext3D,
-    ShaderHandle, TextureHandle, Upscaler, MAX_SCALE, MIN_SCALE,
+    sanitise_scale, scaled_size, Bloom, DirectionalLight, Fog, InstancedRenderer, MeshHandle,
+    RenderContext3D, ShaderHandle, TextureHandle, Upscaler, FORCE_NO_CULLING_ENV, MAX_SCALE,
+    MIN_SCALE, RENDER_SCALE_ENV,
 };
 
 /// Semantic version of the crate, as declared in `Cargo.toml`.

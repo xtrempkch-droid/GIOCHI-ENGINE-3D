@@ -13,7 +13,7 @@ mod vertex;
 
 pub use gltf_loader::{load_gltf, load_gltf_from_slice, GltfMaterial, GltfModel, GltfPrimitive};
 pub use gpu_mesh::{Mesh, FORCE_NO_VAO_ENV};
-pub use obj_loader::load_obj;
+pub use obj_loader::{load_obj, load_obj_primitives, ObjMaterial, ObjPrimitive};
 pub use primitives::{cube, plane, sphere};
 pub use static_batch::{supports_u32_indices, StaticBatch, StaticBatchBuilder};
 pub use vertex::{needs_normal_repair, prepare_normals, Vertex};
@@ -40,5 +40,23 @@ impl GltfLoaded {
     /// The size of the model, `(min, max)`, for framing a camera.
     pub fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
         self.model.bounds
+    }
+}
+
+/// An OBJ file that has been uploaded: one GPU mesh per object/material group.
+///
+/// The groups are kept separate because that is the only way a multi-material file can
+/// be drawn with its own materials. [`load_obj`] still merges them
+/// for the callers that want one mesh.
+#[derive(Debug, Clone)]
+pub struct ObjLoaded {
+    /// One entry per primitive, in file order.
+    pub primitives: Vec<(u64, Option<ObjMaterial>)>,
+}
+
+impl ObjLoaded {
+    /// How many GPU meshes were uploaded.
+    pub fn mesh_count(&self) -> usize {
+        self.primitives.len()
     }
 }

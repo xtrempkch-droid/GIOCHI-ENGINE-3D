@@ -8,6 +8,103 @@ Antes dela, o Stability Pack (S1 e S2 concluídas): a régua está em
 [Status Stability Pack](#status-stability-pack-s1s5). O Salto B está fechado e fica
 registado na íntegra.
 
+## Issue #23 — artefato consumível para o launcher
+
+| Item | Estado | Verificado por |
+|---|---|---|
+| Opção B: release com `.tar.gz` da crate + `sha256` | **feito** | `scripts/package-engine-source.sh` gera o workspace autônomo (só `giochi-engine` e `giochi-engine-3d`) + `SHA256SUMS` e **verifica compilando de dentro do arquivo extraído**, com SDL2 bundled e com `sdl2-system`; job `package-source` no `release.yml` anexa ao release |
+| Opção C: dependência git por tag | **verificado** | consumidor temporário com `giochi-engine-3d = { git = "file:///tmp/...", tag = "v0.5.1-proof", default-features = false, features = ["sdl2-system"] }` compilou (`cargo check`) |
+| Opção A: publicar em registry | **não oferecida** | exige token/registro; documentado o que faltaria |
+| `sdl2-system` documentado | **feito** | `docs/CONSUMING.md` + `docs/CROSS_COMPILE.md` §"Linking the SDL2 already in the image"; o script de empacotamento compila a combinação |
+| `RenderContext3D` sem `RenderContext` 2D | **confirmado** | `tests/context_smoke.rs` e todos os exemplos 3D criam só `Platform`/`Window`/`RenderContext3D` (ADR-037) |
+| `GIOCHI_RENDER_SCALE` (escala inicial sem teclado) | **implementado** | lido em `RenderContext3D::new`, com teste de parsing; `mini_fps` não sobrescreve mais o valor com `1.0` por omissão |
+| `set_render_scale` tem efeito real em 640×480 | **medido** | R35S, 2026-12-02: `render_ms` 5,78 → 4,63 (0,75) → 3,70 (0,50), −20 % / −36 %; fps fica no cap de 60 Hz porque há folga. Tabela em `docs/PERF_LOG.md` |
+
+O critério de pronto da ferramenta, para a issue #10 do app: o artefato da opção B é
+gerado e verificado no CI a cada tag, e as três garantias pedidas estão medidas ou
+provadas por teste. O que o app ainda não deve assumir: skinning e áudio sem SDL2_mixer
+(ver as pendências abaixo).
+
+## Versão 0.5.3 — e o defeito medido na `v0.5.2`
+
+**Medido:** a tag `v0.5.2` aponta para `aff826b`, cuja árvore declara `version = "0.5.1"`
+(`git show v0.5.2:Cargo.toml`), e não existe seção `[0.5.2]` no changelog. O release
+publicado entrega uma biblioteca cujo `giochi_engine_version()` responde `0x0005_0001` sob
+um asset chamado 0.5.2. `scripts/check-version.sh` não pegava porque comparava os arquivos
+**entre si**, nunca com a tag.
+
+Correção, em duas partes:
+
+1. a árvore passou a **0.5.3** — o próximo release. `v0.5.2` não é reaproveitada: a tag já
+   aponta para um commit que não contém este trabalho, e mover uma tag publicada é pior que
+   publicar a seguinte;
+2. `scripts/check-version.sh --tag vX.Y.Z` (e `GITHUB_REF_NAME` quando é tag) falha quando a
+   versão do workspace não bate com a tag. `ci.yml` ganhou o comentário do caso e o
+   `release.yml` roda o gate **antes de construir**, como passo bloqueante.
+
+O bump em si: os 8 manifests, os pins de path, `VERSION_PATCH`, os exemplos de versão
+empacotada no header, `docs/C_ABI_CONTRACT.md`, `docs/LUA_BINDING.md`, `README.md`,
+`docs/CONSUMING.md` e o `CHANGELOG.md` (o corpo que estava em `[Unreleased]` virou a seção
+0.5.3).
+
+Um teste **passou a falhar** por causa do bump e foi corrigido em vez de contornado:
+`version_is_packed_as_major_minor_patch` fixava `0x00_05_01`, então todo release deixava a
+suíte vermelha por uma mudança correta. Ele agora deriva o valor esperado das constantes.
+
+Artefato regerado: `dist/giochi-engine-0.5.3-source.tar.gz`, verificado compilando de dentro
+do arquivo extraído (bundled e `sdl2-system`); `aarch64` release fecha com glibc floor 2.35.
+
+## Issues #13, #18, #19 e #23 — estado
+
+**Fechadas:** #13 (bloom), #18 (regras de engenharia) e #23 (artefato consumível).
+**Aberta com escopo reduzido:** #19, agora só o skinning glTF (até 32 ossos), que exige um
+segundo layout de vértice na ABI.
+
+Entregue nesta sessão, com a verificação que cada item teve. O que **não** foi feito está
+listado em "Pendente", pelo R10 do [documento de regras](docs/regras.md).
+
+| Item | Estado | Verificado por |
+|---|---|---|
+| #19 §2.1 — frustum culling automático | **feito** | 11 testes de unidade (`math3d::frustum`) + 3 de integração em `mesh_pipeline` (malha atrás da câmera incrementa `frame_culled_draws` e pinta 0 pixels; instâncias descartadas uma a uma) |
+| #19 §2.1 — fog linear e exponencial | **feito** | 8 testes de unidade (`render3d::fog`) + 2 de pixel (`tests/fog_render.rs`) + teste de shader que exige `u_fog_*` nos quatro built-ins |
+| #13 — efeito blur/bloom | **feito** | 5 testes de unidade (`render3d::bloom`) + 2 de pixel com `end_frame` (`tests/bloom.rs`, incluindo com `render_scale` 0.5) |
+| #19 §2.2 — OBJ multi-material (`usemtl`, `Kd`, `map_Kd`) | **feito** | `load_obj_primitives`/`load_obj_meshes`; 2 testes novos no loader (grupos separados, MTL ausente não derruba a geometria) |
+| #18 — GPU por `GL_RENDERER` | **feito** | `renderer_is_software` com caso negativo em teste; `GIOCHI_STRICT_GPU`; exemplo `gpu_info`; gate no `hardware-check.sh` |
+| #18 — áudio pela via do SDL2 | **feito** | `GIOCHI_AUDIO=silent`; o driver escolhido é logado (`audio driver: alsa`) e o `hardware-check.sh` reprova quando não é `alsa` |
+| #18 — RSS e draws/quadro no R35S | **medido** | R35S em 2026-12-02: `mini_fps` 600 frames a 59,9 fps, `peak_rss_kb=23752` (23,2 MB), `culled=103`/quadro; racer 600 frames a 59,2 fps. Ver `docs/PERF_LOG.md` |
+| #18 — GPU medida no aparelho (`GL_RENDERER`) | **medido** | `Mali-G31 (Panfrost)`, `GLES 3.1 Mesa 24.0.9`, `geometry_shader=false`, `MAX_VERTEX_UNIFORM_VECTORS=4088` |
+| #18 — ADR-034 pode sair? | **medido, não removido** | `image_probe` no R35S: PNG e JPEG 1×1 decodificam sem flag; `stbi_symbols=0`. O contorno fica até a revisão de 2027-03-31 (ADR-080) |
+| #19 §2.1 — fog no racer | **feito** | `Fog::linear(SKY, 90.0, 260.0)` no `giochi-racer`; 600 frames a 59,2 fps (cap de vsync), quadro capturado válido |
+| #18 — condição de saída do ADR-034 | **registrado** | ADR-080: revisão em 2027-03-31, condicionada ao teste de decodificar PNG/JPEG 1×1 por `IMG_Load_RW` |
+| #18 — adotar as regras | **feito** | `docs/regras.md` aponta para o documento base no commit `7eef035` |
+| #19 §2.4 — smoke aarch64 no QEMU | **feito** | `scripts/qemu-smoke.sh` + etapa no `cross-compile.yml`; localmente o script faz `skipped` (sem QEMU) — o verde só existe no CI |
+
+### Pendente (não implementado, e por quê)
+
+- **Skinning glTF (até 32 ossos)**: exige `JOINTS_0`/`WEIGHTS_0` no vértice, o que muda o
+  stride de 32 bytes e, com ele, o layout de `GiochiVertex3D` na C ABI v7. Fazer isso sem
+  quebrar a ABI exige um segundo tipo de vértice e um shader próprio; é uma fase, não um
+  patch.
+- **Sub-malhas por primitiva dentro de um `GpuMesh`**: o glTF já sobe uma malha por
+  primitiva (com material), que cobre o caso de uso; o índice de sub-malha dentro de um
+  buffer único fica para quando houver um consumidor que precise de um draw por material
+  sem trocar de VBO.
+- **Feature `pure-rust-codecs` (#19 §2.3)**: `image` declara MSRV 1.88 e o `giochi-engine`
+  promete 1.86 (ADR-046); uma implementação passa por `png`/`jpeg-decoder` individuais e
+  por um caminho de áudio sem SDL_mixer, o que é uma fase própria.
+- **`giochi-core` (#19 §2.5)**: refatoração interna de baixa prioridade; sem consumidor
+  novo, mexer nos registries agora só adiciona risco.
+- **Custo do fog separado do cap de vsync**: as duas pernas ficaram a 59–60 fps; a
+  diferença de 0,15 ms/quadro está dentro do ruído. Para separar seria preciso um perfil
+  sem vsync (o racer ainda não tem `--vsync off`). Registrado como não medido (R10).
+- **Ganho de FPS do culling**: a cena medida (`mini_fps`) já estava limitada por vsync;
+  o que se mediu foi a remoção de 103 submissões/quadro, não FPS. Uma cena limitada por
+  CPU (many_draws) é a que revelaria o ganho.
+- **Smoke QEMU verde no CI**: a etapa foi adicionada ao `cross-compile.yml`; localmente
+  não há QEMU, então o verde só aparece no primeiro push que dispare o workflow.
+- **Bloom**: implementado e testado por pixel, mas não ligado no racer (quatro passadas
+  fullscreen a 640×480 num quadro que já está no cap de vsync).
+
 ## Salto B — Editor Visual (Fases 30–40)
 
 **Pré-requisito do plano verificado:** Fases 0–29 concluídas (tabela do Growth Pack abaixo;

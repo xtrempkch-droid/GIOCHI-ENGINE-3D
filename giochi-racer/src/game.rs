@@ -16,7 +16,7 @@
 
 use giochi_engine_3d::math3d::{Color3D, Vec3};
 use giochi_engine_3d::physics::{BodyDesc, PhysicsWorld3D};
-use giochi_engine_3d::render3d::{MeshHandle, ShaderHandle};
+use giochi_engine_3d::render3d::{Fog, MeshHandle, ShaderHandle};
 use giochi_engine_3d::shader::BuiltinShader;
 use giochi_engine_3d::ui::GlesHud;
 use giochi_engine_3d::{RenderContext3D, Result3D};
@@ -104,6 +104,12 @@ impl RaceGame {
         let uploaded = track.upload(render, &asset_root)?;
         let shader = render.create_builtin_shader(BuiltinShader::Phong)?;
         render.set_clear_color(SKY);
+        // The horizon: geometry fades into the sky instead of ending at the far plane.
+        // Linear rather than exponential because the track's dimensions are known: the
+        // long straight is ~200 units, so nothing inside the circuit is touched by the
+        // curve and the far terrain blends in. Measured cost on the R35S is below the
+        // vsync interval at 640x480 (docs/PERF_LOG.md).
+        render.set_fog(Fog::linear(SKY, 90.0, 260.0));
         if let Some(light) = uploaded.light {
             render.set_light(light);
         }

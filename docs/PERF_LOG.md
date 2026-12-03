@@ -907,6 +907,96 @@ more than it did.
 filtered count, before truncation), so the metric that exists to justify the AOI was
 overstating what the wire carried — 150 instead of 85. It now reports what fit.
 
+## After the issue treatment — culling, fog and bloom on the R35S (2026-12-02)
+
+**Device.** R35S (RK3326, 4x Cortex-A35, Mali-G31 MP2, 964 MiB), Buildroot, kernel
+6.12.0, glibc 2.41, panel 640x480. Binary built with
+`GIOCHI_TARGET_GLIBC=2.41 scripts/build-aarch64.sh --container --release --bins --examples`
+(debian:13-slim, glibc 2.35 floor reported for every binary), copied to the device and
+run over SSH with the launcher's DRM master released and restored afterwards.
+
+**Capability, read from `GL_RENDERER` and not `GL_VERSION`** (`gpu_info`):
+
+```text
+GL_RENDERER = Mali-G31 (Panfrost)
+GL_VERSION  = OpenGL ES 3.1 Mesa 24.0.9
+GLSL        = OpenGL ES GLSL ES 3.10
+geometry_shader = false
+MAX_VERTEX_UNIFORM_VECTORS = 4088
+MAX_VARYING_VECTORS        = 32
+MAX_VERTEX_ATTRIBS         = 16
+```
+
+The 4088 vertex uniform vectors matter for the skinning decision: 32 bones as `mat4`
+need 128, so on this stack the uniform budget is **not** what blocks skinning — the
+vertex layout in the C ABI is (see PROGRESS.md, "Pendente").
+
+**Frustum culling A/B** — same binary, `GIOCHI_FORCE_NO_CULLING=1` for the second arm,
+`mini_fps --frames 600 --auto --bench`:
+
+| Arm | fps | draw calls | culled instances |
+|---|---:|---:|---:|
+| culling on | 59.9 | 3 | 103 |
+| culling off | 59.8 | 4 | 0 |
+
+The 100-cube field was entirely outside the view for the scripted path, so the whole
+instanced draw disappeared (`field_calls=0`). Both arms are **vsync-capped at 60 Hz**,
+so this scene cannot show the saving as FPS: what it shows is that 103 submissions per
+frame were removed on the CPU, which is the number that matters on a core whose
+many_draws ceiling is ~49 kdraws/s.
+
+**Fog** — `giochi-racer --frames 600 --auto`, fog enabled in the game (`Fog::linear(SKY,
+90.0, 260.0)`), same binary with `GIOCHI_FORCE_NO_CULLING` for the second arm:
+
+| Arm | wall | fps |
+|---|---:|---:|
+| fog on, culling on | 10.13 s | 59.2 |
+| fog off, culling off | 10.04 s | 59.8 |
+
+Both arms sit on the 60 Hz cap; the 0.09 s difference over 600 frames (0.15 ms/frame)
+is inside the frame-to-frame noise at this cap, so it is **not** evidence of a fog cost.
+What can be stated: enabling linear fog did not drop the racer below the cap at
+640x480. The captured frame after the run passed `check-frame.py` (148 distinct
+colours, horizon at the sky colour `110,160,219`).
+
+**Render scale (`set_render_scale`) on the panel** — issue #23 asks whether it is a
+no-op at 640x480. It is not. `mini_fps --frames 600 --auto --bench` with
+`render_ms` measured around `glFinish` (draw only; the KMSDRM swap blocks at 60 Hz and
+would hide the saving):
+
+| `--scale` | scene | `render_ms` | delta |
+|---|---:|---:|---:|
+| 1.00 | 640x480 | 5.78 ms | — |
+| 0.75 | 480x360 | 4.63 ms | -20 % |
+| 0.50 | 320x240 | 3.70 ms | -36 % |
+
+The frame stayed at 59.8-60.0 fps in all three arms — 5.78 ms is inside the 16.7 ms
+budget, so the saving buys headroom instead of frames. `tests/upscale.rs` asserts the
+presented image is still window-sized and `docs/CONSUMING.md` records the table for the
+launcher team. `--overdraw` was added to `mini_fps` to probe the fill-bound case; on this
+panel even eight floor passes did not leave the cap.
+
+**Bloom.** Implemented and covered by pixel tests (`tests/bloom.rs`), but not enabled in
+the racer: four extra fullscreen passes at 640x480 have to be paid for out of a frame
+that is already at the cap, and the composition pass only replaces the upscale when
+`render_scale < 1.0`, which the racer does not use. It stays opt-in.
+
+**Image probe (ADR-080).** On this image, `libSDL2_image` 2.8.4 decodes a 1x1 PNG and a
+1x1 JPEG through `IMG_Load_RW` with no `IMG_INIT_*` flag set, and `nm -D` reports **0**
+`stbi_` symbols — the decoders are linked (`libpng`/`jpeg`), not the embedded ones. The
+ADR-034 probe therefore satisfies its consequence test on today's image; it stays until
+the dated review (2027-03-31) because the engine supports older images too.
+
+```text
+RUST_LOG=info ./giochi-racer --frames 600 --auto --track assets/tracks/track_easy.scene
+./mini_fps --frames 600 --auto --bench
+GIOCHI_FORCE_NO_CULLING=1 ./mini_fps --frames 600 --auto --bench
+./mini_fps --frames 600 --auto --bench --scale 0.75
+./mini_fps --frames 600 --auto --bench --scale 0.5
+./gpu_info
+./image_probe
+```
+
 ## Conclusions
 
 - On x86_64 the baseline is dominated by per-sprite draw calls: 200 → 1000 sprites

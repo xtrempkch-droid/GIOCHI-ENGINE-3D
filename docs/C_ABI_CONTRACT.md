@@ -4,7 +4,7 @@
 part III (frame statistics), `4` for part IV (networking), `5` for part V (2D physics),
 `6` for parts VI–IX (particles, animation, console, hot reload), `7` for the audio buses
 (additive inside part I). Current value: **`7`**.
-**Engine version: `0.5.1`**
+**Engine version: `0.5.3`**
 **Status: authoritative.** This document is the law of the project. If a Rust type
 cannot be expressed in the C form below, the *type* is redesigned — the contract
 is never relaxed.
@@ -772,6 +772,42 @@ why the field carries the comment.
 (which normalises to NaN). The sanitised values are what the renderer stores and what a
 subsequent read of the light returns.
 
+### 9.4b `GiochiFog`
+
+```c
+typedef struct GiochiFog {
+    GiochiColor3D color;         /* the colour geometry fades into */
+    float         start;         /* linear: distance where fog begins */
+    float         end;           /* linear: distance where the colour is full */
+    float         density;       /* 0 = linear; > 0 = exponential-squared */
+    uint32_t      enabled;       /* 0 or 1 */
+    uint32_t      _reserved[2];
+} GiochiFog;                     /* size 56, align 4 */
+```
+
+Fog is engine state, like the light, and is **off** by default. A caller enables it with
+`giochi_renderer3d_set_fog`; the linear range is `start..end` (world units from the eye),
+and `density > 0` selects the exponential-squared curve instead, ignoring the range.
+Values are sanitised on entry: non-finite fields become usable numbers and an `end` that
+is not after `start` is widened by one unit, so the shader never divides by zero. A NULL
+pointer is `GIOCHI_ERROR_INVALID_ARGUMENT` and leaves the current fog untouched.
+
+### 9.4c `GiochiBloom`
+
+```c
+typedef struct GiochiBloom {
+    float    strength;           /* additive glow, 0..=4 */
+    float    threshold;          /* luma below this does not bloom, 0..=1 */
+    float    radius;             /* blur radius in half-res texels, 0.5..=4 */
+    uint32_t _reserved[2];
+} GiochiBloom;                   /* size 20, align 4 */
+```
+
+`giochi_renderer3d_set_bloom` enables the effect; a NULL pointer disables it. The
+settings are sanitised on entry, so a `NaN` cannot reach the shader. Bloom renders the
+scene to a texture even at scale 1.0 and composites with the upscale, so it does not add
+a pass when `GIOCHI_RENDER_SCALE` is also active.
+
 ### 9.5 Handles
 
 3D resources follow the same `u64`, `0`-is-invalid rule as 2D. They live in a **separate**
@@ -857,6 +893,18 @@ uint32_t              giochi_gl_texture_height(GiochiGlTextureHandle texture);
 /* 10.4a Lighting — the input GIOCHI_SHADER_PHONG reads */
 int32_t giochi_renderer3d_set_light(GiochiEngine3D* engine,
                                     const GiochiDirectionalLight* light);
+
+/* 10.4b Fog — applied by every built-in shader */
+int32_t giochi_renderer3d_set_fog(GiochiEngine3D* engine,
+                                  const GiochiFog* fog);
+
+/* 10.4c Frustum culling — on by default; 0 disables it for an A/B */
+int32_t giochi_renderer3d_set_frustum_culling(GiochiEngine3D* engine,
+                                              uint32_t enabled);
+
+/* 10.4d Bloom — NULL disables it */
+int32_t giochi_renderer3d_set_bloom(GiochiEngine3D* engine,
+                                    const GiochiBloom* bloom);
 ```
 
 Every one returns `int32_t` and reports through `giochi_get_last_error()`, unchanged from

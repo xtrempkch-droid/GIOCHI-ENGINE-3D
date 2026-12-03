@@ -12,10 +12,10 @@ repository.workspace = true
 # The game consumes the engine; it never forks it (master plan, R2). `default-features =
 # false` is what makes `--features sdl2-system` reachable from here, exactly as in every
 # other consumer crate (`scripts/check-features.sh`).
-giochi-engine = { path = "../giochi-engine", version = "0.5.1", default-features = false }
+giochi-engine = { path = "../giochi-engine", version = "0.5.3", default-features = false }
 # `physics-3d` is the car's collider and the track's walls; `hud` is the egui painter
 # over GLES, which is the only text path a KMSDRM console has.
-giochi-engine-3d = { path = "../giochi-engine-3d", version = "0.5.1", default-features = false, features = ["physics-3d", "hud"] }
+giochi-engine-3d = { path = "../giochi-engine-3d", version = "0.5.3", default-features = false, features = ["physics-3d", "hud"] }
 # The HUD closure receives an `&egui::Context`, so the game names egui types. Same
 # workspace pin as the engine's, so the graph keeps one egui (ADR-061).
 egui = { workspace = true }

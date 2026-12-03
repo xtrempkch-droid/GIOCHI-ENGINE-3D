@@ -369,6 +369,12 @@ if let Err(error) = audio.play_sound(beep, 0) {
 }
 ```
 
+Set `GIOCHI_AUDIO=silent` (also `0`/`off`) to take that path deliberately, without a
+sound device: CI and the QEMU smoke use it so a missing `/dev/snd` cannot turn a frame
+check into an audio failure. The subsystem is not opened at all, and the choice is
+logged. `audio driver: alsa` in the log is the only proof that SDL2 selected a real
+backend — "opened the device" is not.
+
 ---
 
 ## 8. Assets

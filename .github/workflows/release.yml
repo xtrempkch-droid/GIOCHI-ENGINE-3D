@@ -36,6 +36,12 @@ jobs:
       - name: Install build dependencies
         run: sudo ./scripts/install-deps.sh
 
+      - name: The tag matches the workspace version
+        # Blocking, and before anything is built: a release whose assets report a
+        # different version from its tag is worse than no release, and this is the
+        # exact defect measured on v0.5.2 (tree said 0.5.1).
+        run: ./scripts/check-version.sh --tag "${{ github.event.inputs.tag || github.ref_name }}"
+
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release
@@ -83,6 +89,37 @@ jobs:
         with:
           name: giochi-engine-x86_64-unknown-linux-gnu
           path: giochi-engine-x86_64-unknown-linux-gnu.tar.gz
+          if-no-files-found: error
+
+  package-source:
+    name: Package the consumable source crate
+    # Issue #23 (option B): the launcher cannot take a `path = "../../GIOCHI-ENGINE-3D"`
+    # dependency — that builds on a developer's machine and fails on a CI runner. This
+    # job builds the standalone archive and its `SHA256SUMS`, and the script verifies it
+    # by compiling both crates **from the extracted archive**, once with bundled SDL2 and
+    # once with the console's `sdl2-system` combination.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create cargo deps directories
+        run: ./scripts/create-cargo-deps-dirs.sh
+
+      - name: Install Rust
+        run: rustup show
+
+      - name: Install build dependencies
+        run: sudo ./scripts/install-deps.sh
+
+      - name: Build and verify the source archive
+        run: ./scripts/package-engine-source.sh --out dist-source
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: giochi-engine-source
+          path: |
+            dist-source/giochi-engine-*-source.tar.gz
+            dist-source/SHA256SUMS
           if-no-files-found: error
 
   build-aarch64:
@@ -183,6 +220,13 @@ jobs:
             echo "|---|---|"
             echo "| x86_64-unknown-linux-gnu | giochi-engine-x86_64-unknown-linux-gnu.tar.gz |"
             echo "| aarch64-unknown-linux-gnu | giochi-engine-aarch64-unknown-linux-gnu.tar.gz |"
+            echo "| Consumable source crate | giochi-engine-*-source.tar.gz + SHA256SUMS |"
+            echo
+            echo "The source archive is the artifact for a Rust consumer (the launcher):"
+            echo "extract it, point a \`path\` dependency at \`giochi-engine-3d\` and pin"
+            echo "the tarball by the SHA-256 in \`SHA256SUMS\`. \`docs/CONSUMING.md\` has"
+            echo "the three supported ways to consume the engine and the feature"
+            echo "combination the console image needs."
             echo
             echo "Each archive contains the demo binary, the C ABI (\`include/giochi.h\`,"
             echo "\`lib/libgiochi.so\`, \`lib/libgiochi.a\`), the Lua reference game"
@@ -200,6 +244,8 @@ jobs:
           set -euo pipefail
           test -f artifacts/giochi-engine-x86_64-unknown-linux-gnu/giochi-engine-x86_64-unknown-linux-gnu.tar.gz
           test -f artifacts/giochi-engine-aarch64-unknown-linux-gnu/giochi-engine-aarch64-unknown-linux-gnu.tar.gz
+          ls artifacts/giochi-engine-source/giochi-engine-*-source.tar.gz
+          test -f artifacts/giochi-engine-source/SHA256SUMS
 
       - name: Verify the x86_64 archive by running it
         # A well-formed tarball is not a working one. 0.1.0 shipped four portability bugs
@@ -249,6 +295,8 @@ jobs:
           files: |
             artifacts/giochi-engine-x86_64-unknown-linux-gnu/giochi-engine-x86_64-unknown-linux-gnu.tar.gz
             artifacts/giochi-engine-aarch64-unknown-linux-gnu/giochi-engine-aarch64-unknown-linux-gnu.tar.gz
+            artifacts/giochi-engine-source/giochi-engine-*-source.tar.gz
+            artifacts/giochi-engine-source/SHA256SUMS
           body_path: release-notes.md
           # Not a draft: the two verification steps above are the gate, and they block.
           # A draft only helps if a human remembers to run the thing; these run it.

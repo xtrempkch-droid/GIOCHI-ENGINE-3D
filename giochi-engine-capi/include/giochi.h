@@ -525,6 +525,54 @@ typedef struct GiochiDirectionalLight {
     uint32_t _reserved[4];
 } GiochiDirectionalLight;
 
+// Fog state shared by every draw in a frame.
+//
+// Disabled by default: a scene that never asks for fog must render exactly as it did
+// before this type existed (the shader multiplies the factor by zero).
+//
+// # C ABI
+//
+// ```c
+// typedef struct GiochiFog {
+//     GiochiColor3D color;
+//     float        start;
+//     float        end;
+//     float        density;   /* 0 = linear; > 0 = Exp2 */
+//     uint32_t     enabled;   /* 0 or 1 */
+//     uint32_t     _reserved[2];
+// } GiochiFog;
+// ```
+typedef struct GiochiFog {
+    // The colour the geometry fades into. Usually the clear colour, or the sky.
+    struct GiochiColor3D color;
+    // Linear mode: distance at which fog starts. Ignored by exponential mode.
+    float start;
+    // Linear mode: distance at which fog is fully opaque. Ignored by exponential mode.
+    float end;
+    // Exponential mode: density. `0` selects linear mode.
+    float density;
+    // `0` or `1`; kept as an integer so the C layout is unambiguous.
+    uint32_t enabled;
+    // Reserved for ABI-compatible growth. Must be zero.
+    uint32_t _reserved[2];
+} GiochiFog;
+
+// Bloom settings.
+//
+// Disabled by default: `RenderContext3D::set_bloom(None)` is the normal state and the
+// renderer then uses its pre-bloom path unchanged.
+typedef struct GiochiBloom {
+    // How much of the blurred highlight is added back. `0.0` is invisible, `1.0` is a
+    // strong glow; values are clamped to `0.0..=4.0`.
+    float strength;
+    // Luma below this is not bloomed. `0.0` blooms everything, `1.0` nothing.
+    float threshold;
+    // Blur radius in half-resolution texels. `1.0` is a tight glow, `4.0` a wide halo.
+    float radius;
+    // Reserved for ABI-compatible growth. Must be zero.
+    uint32_t _reserved[2];
+} GiochiBloom;
+
 // O input de um jogador, no sentido em que o cliente o envia.
 typedef struct GiochiNetInput {
     // Tick do cliente, só para correlacionar RTT. Não é o tick da simulação.
@@ -1614,6 +1662,65 @@ uint32_t giochi_gl_texture_height(uint64_t texture);
 int32_t giochi_renderer3d_set_light(GiochiEngine3D *engine,
                                     const struct GiochiDirectionalLight *light);
 
+// Replaces the distance fog every built-in shader applies.
+//
+// Fog is engine state, like the light: it stays in force until it is set again. The
+// default is **off**, so a caller that never calls this keeps the pre-fog look. `start`
+// and `end` are distances from the eye for the linear curve; `density > 0` selects the
+// exponential-squared curve instead. Values are sanitised on entry, so a `NaN` cannot
+// reach the shader and a degenerate linear range cannot divide by zero.
+//
+// # Errors
+//
+// `GIOCHI_ERROR_INVALID_ARGUMENT` if `fog` is NULL; `GIOCHI_ERROR_INVALID_HANDLE` if
+// `engine` is not the live engine on the calling thread.
+//
+// # C ABI
+//
+// ```c
+// int32_t giochi_renderer3d_set_fog(GiochiEngine3D* engine, const GiochiFog* fog);
+// ```
+int32_t giochi_renderer3d_set_fog(GiochiEngine3D *engine, const struct GiochiFog *fog);
+
+// Enables or disables CPU frustum culling.
+//
+// Culling is **on** by default: a mesh completely outside the camera's view is skipped
+// before it reaches `glDrawElements`. A non-zero `enabled` keeps it on, `0` turns it
+// off for an A/B measurement. The discarded counts are not exposed here yet; the Rust
+// API reports them with `frame_culled_draws`/`frame_culled_instances`.
+//
+// # Errors
+//
+// `GIOCHI_ERROR_INVALID_HANDLE` if `engine` is not the live engine on the calling
+// thread.
+//
+// # C ABI
+//
+// ```c
+// int32_t giochi_renderer3d_set_frustum_culling(GiochiEngine3D* engine,
+//                                               uint32_t enabled);
+// ```
+int32_t giochi_renderer3d_set_frustum_culling(GiochiEngine3D *engine, uint32_t enabled);
+
+// Enables bloom, or disables it when `bloom` is NULL.
+//
+// Bloom is the glow around bright surfaces: a half-resolution bright pass, two
+// separable blur passes and an additive composite. It composes with the render scale
+// (`GIOCHI_RENDER_SCALE`) in the same final pass. Off by default.
+//
+// # Errors
+//
+// `GIOCHI_ERROR_INVALID_HANDLE` if `engine` is not the live engine on the calling
+// thread. A NULL `bloom` is not an error: it turns the effect off.
+//
+// # C ABI
+//
+// ```c
+// int32_t giochi_renderer3d_set_bloom(GiochiEngine3D* engine,
+//                                     const GiochiBloom* bloom);
+// ```
+int32_t giochi_renderer3d_set_bloom(GiochiEngine3D *engine, const struct GiochiBloom *bloom);
+
 // Sets the clear colour and clears colour and depth immediately.
 //
 // Clearing here as well as in [`giochi_engine3d_begin_frame`] makes the call
@@ -2174,7 +2281,7 @@ uint32_t giochi_abi_version(void);
 
 // Returns the engine version packed as `major << 16 | minor << 8 | patch`.
 //
-// For version `0.5.1` this returns `0x0005_0001`.
+// For version `0.5.3` this returns `0x0005_0003`.
 //
 // # C ABI
 //

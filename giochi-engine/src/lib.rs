@@ -74,7 +74,7 @@ pub const VERSION_MAJOR: u32 = 0;
 /// Minor component of [`VERSION`].
 pub const VERSION_MINOR: u32 = 5;
 /// Patch component of [`VERSION`].
-pub const VERSION_PATCH: u32 = 1;
+pub const VERSION_PATCH: u32 = 3;
 
 /// Version of **part I** of the C ABI (the 2D surface), described by
 /// `docs/C_ABI_CONTRACT.md` §1–§7.
@@ -141,6 +141,21 @@ mod tests {
 
     #[test]
     fn version_is_packed_as_major_minor_patch() {
-        assert_eq!(version_packed(), 0x00_05_01);
+        // Derived from the constants rather than pinned to a literal: a bump is a
+        // release chore, and this test used to fail on every one of them, which made
+        // `cargo test` red for a change that was correct.
+        assert_eq!(
+            version_packed(),
+            (VERSION_MAJOR << 16) | (VERSION_MINOR << 8) | VERSION_PATCH
+        );
+        assert_eq!(
+            version_packed(),
+            format!("{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_PATCH}")
+                .split('.')
+                .enumerate()
+                .fold(0u32, |packed, (shift, part)| {
+                    packed | (part.parse::<u32>().expect("numeric") << (16 - 8 * shift))
+                })
+        );
     }
 }

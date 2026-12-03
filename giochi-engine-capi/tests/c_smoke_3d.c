@@ -290,6 +290,29 @@ int main(void)
     CHECK(strstr(giochi_get_last_error(), "light must not be NULL") != NULL);
     CHECK_OK(giochi_renderer3d_set_light(engine, &sun));
 
+    /* ---- fog, bloom and frustum culling ----------------------------------- */
+    /* These are additive in ABI v7. Linking them is the proof that the header and the
+     * library agree; the negative cases prove NULL is a mistake, not "off". */
+    GiochiFog fog;
+    memset(&fog, 0, sizeof fog);
+    fog.color = color3d(0.5f, 0.6f, 0.7f, 1.0f);
+    fog.start = 10.0f;
+    fog.end = 100.0f;
+    fog.enabled = 1;
+    CHECK_CODE(giochi_renderer3d_set_fog(NULL, &fog), GIOCHI_ERROR_INVALID_ARGUMENT);
+    CHECK_CODE(giochi_renderer3d_set_fog(engine, NULL), GIOCHI_ERROR_INVALID_ARGUMENT);
+    CHECK_OK(giochi_renderer3d_set_fog(engine, &fog));
+
+    GiochiBloom bloom;
+    memset(&bloom, 0, sizeof bloom);
+    bloom.strength = 0.6f;
+    bloom.threshold = 0.55f;
+    bloom.radius = 1.5f;
+    CHECK_OK(giochi_renderer3d_set_bloom(engine, &bloom));
+    CHECK_OK(giochi_renderer3d_set_bloom(engine, NULL));   /* NULL means "off" */
+    CHECK_OK(giochi_renderer3d_set_frustum_culling(engine, 0));
+    CHECK_OK(giochi_renderer3d_set_frustum_culling(engine, 1));
+
     /* ---- drawing ---------------------------------------------------------- */
     const GiochiColor3D background = color3d(0.07f, 0.09f, 0.14f, 1.0f);
     const GiochiColor3D cube_color = color3d(0.85f, 0.62f, 0.35f, 1.0f);

@@ -521,3 +521,34 @@ steps of each job, and then on the real runners:
 | `ci.yml` | gates, ffi, cross-check, smoke | green |
 | `cross-compile.yml` | check, link | green after pinning `ubuntu-24.04` |
 | `release.yml` | build-x86_64, build-aarch64 | same recipe as `link` |
+
+## Smoke test under QEMU AArch64
+
+Linking is not running. `scripts/qemu-smoke.sh` executes the produced binaries under
+`qemu-aarch64-static` with no display, so a missing dynamic loader, a glibc symbol newer
+than the device, or a GL backend that is absent from the image fails the gate instead of
+the console:
+
+```bash
+scripts/qemu-smoke.sh --build                 # build debug, then run
+scripts/qemu-smoke.sh --release --skip-build  # run the release binaries
+scripts/qemu-smoke.sh --frames 60
+```
+
+What each run proves:
+
+| Binary | Driver | Claim |
+|---|---|---|
+| `giochi-demo --frames N` | `SDL_VIDEODRIVER=dummy` | loader, SDL2, assets and the 2D scene loop |
+| `giochi-racer --frames N --auto` | `SDL_VIDEODRIVER=offscreen` | the 3D GLES context and a complete race frame |
+| `gpu_info --allow-software` | `SDL_VIDEODRIVER=offscreen` | `GL_RENDERER` is printed (and is `softpipe` here, as expected) |
+
+The script sets `GIOCHI_AUDIO=silent` and `SDL_AUDIODRIVER=dummy`: user-mode QEMU has no
+sound card, and the engine's silent path is explicit (ADR-021), not a hidden failure.
+`LIBGL_ALWAYS_SOFTWARE=1`/`GALLIUM_DRIVER=llvmpipe` make Mesa use its CPU renderer, which
+is the only GL available under QEMU — the **hardware** gate still reads `GL_RENDERER` and
+rejects it (`docs/regras.md`).
+
+CI installs `qemu-user-static`, `libegl-mesa0:arm64`, `libgles2:arm64` and
+`libgl1-mesa-dri:arm64` after the cross-build and runs the script. On a machine without
+QEMU the script prints `skipped` and exits 0; CI never takes that branch.

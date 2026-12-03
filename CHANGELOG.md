@@ -6,6 +6,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.2.
+
+## [0.5.3] — não publicado
+
+O que estava em `[Unreleased]` é 0.5.3. Aditivo: nenhuma assinatura da C ABI v7 mudou, e as
+adições de ABI são funções novas (`giochi_renderer3d_set_fog`,
+`giochi_renderer3d_set_frustum_culling`, `giochi_renderer3d_set_bloom`), nada removido nem
+reordenado.
+
+### Corrigido — a versão do workspace não batia com a tag `v0.5.2`
+
+Medido: `git show v0.5.2:Cargo.toml` declara `version = "0.5.1"`, e não havia seção
+`[0.5.2]` no changelog. O release `v0.5.2` foi publicado com assets cujo
+`giochi_engine_version()` responde `0x0005_0001`. `scripts/check-version.sh` não pegava
+porque ele compara os arquivos **entre si**, não com a tag. Duas ações:
+
+- a árvore passou a **0.5.3**, que é o próximo release; `v0.5.2` não é reaproveitada porque
+  a tag já aponta para um commit que não contém este trabalho;
+- `scripts/check-version.sh` ganhou um modo `--tag vX.Y.Z` (e o CI o chama com a tag do
+  evento) que falha quando a versão do workspace não é a da tag.
+
+Quem consome `v0.5.2` deve tratar `giochi_engine_version()` como 0.5.1, ou esperar a 0.5.3.
+
 O Salto B: o **editor visual** (fases 30–40) e a **Production Pack** de que as fases 41–45
 dependem. Aditivo por construção — nenhuma assinatura das fases 1–29 mudou, e é por isso que
 a ABI C avança só de 6 para 7.
@@ -224,6 +247,35 @@ foi encontrado por um teste de quatro carros, não por inspeção.
 - `scripts/check-version.sh` não verificava o `giochi-editor` **nem** o `giochi-net`: a versão
   do editor podia divergir sem nada falhar. A lista passou a ser a dos membros do workspace, e
   `scripts/package-editor.sh` lê a versão herdada em vez de exigir um literal.
+
+### Adicionado — issues #13 e #19 (pipeline 3D)
+
+- **Frustum culling na CPU** com esfera envolvente calculada no upload, descarte por
+  instância no `draw_instanced` e métricas `frame_culled_draws`/`frame_culled_instances`;
+  `GIOCHI_FORCE_NO_CULLING=1` para A/B.
+- **Fog** linear e exponencial-quadrada nos shaders padrão, com `set_fog` e sanitização.
+- **Bloom** (bright pass + blur separável + composição que também faz o upscale).
+- **OBJ multi-material**: `load_obj_primitives`/`load_obj_meshes` com `Kd` e `map_Kd`.
+- **`GIOCHI_RENDER_SCALE`**: escala inicial do renderer, para um build sem teclado.
+
+### Adicionado — issues #18 e #23
+
+- `docs/regras.md` (regras adotadas), ADR-080 (condição de saída do ADR-034) e
+  `docs/CONSUMING.md` (como outro repositório consome a engine).
+- `scripts/package-engine-source.sh` + job `package-source`: release passa a anexar o
+  workspace autônomo das duas crates com `SHA256SUMS`.
+- `GIOCHI_STRICT_GPU`, `GIOCHI_AUDIO=silent`, exemplo `gpu_info` e o teste de consequência
+  de imagens (`image_probe`), ligados ao `scripts/hardware-check.sh`.
+- `scripts/qemu-smoke.sh` + etapa no `cross-compile.yml`.
+
+### Medido no R35S (2026-12-02)
+
+- `GL_RENDERER = Mali-G31 (Panfrost)`, `geometry_shader = false`,
+  `MAX_VERTEX_UNIFORM_VECTORS = 4088`.
+- `mini_fps` 600 frames: 59,9 fps, 3 draws/quadro, **23,2 MB** de pico de RSS,
+  103 instâncias descartadas pelo frustum por quadro.
+- `set_render_scale`: 5,78 ms → 4,63 ms (0,75) → 3,70 ms (0,50) de tempo de desenho.
+- `giochi-racer` com fog: 59,2 fps. Tabelas e comandos em `docs/PERF_LOG.md`.
 
 ## [0.5.1] — 2026-11-15
 

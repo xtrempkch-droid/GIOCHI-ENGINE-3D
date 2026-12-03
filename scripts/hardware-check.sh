@@ -328,11 +328,18 @@ fi
 
 # The 3D examples are separate binaries, not subcommands of giochi-demo: they
 # need a GL context and the 2D demo deliberately never asks for one.
-for example in cube_demo model_viewer mini_fps ball_balance; do
+for example in cube_demo model_viewer mini_fps ball_balance gpu_info; do
     [[ -x "$target_dir/examples/$example" ]] ||
         die "$target_dir/examples/$example is missing; build with 'scripts/build-aarch64.sh --release --examples'"
     scp -q -o BatchMode=yes "$target_dir/examples/$example" "$host:$dest/bin/$example"
 done
+
+# ADR-080: the ADR-034 probe is removed by consequence, not by a flag. This example is
+# built by `build-aarch64.sh --examples` (giochi-engine's own examples go to the same
+# directory when the package is selected).
+if [[ -x "$target_dir/examples/image_probe" ]]; then
+    scp -q -o BatchMode=yes "$target_dir/examples/image_probe" "$host:$dest/bin/image_probe"
+fi
 
 # The networking smoke. It is an example and not a `cargo test` binary for a reason that
 # only shows up here: libtest links `pidfd_spawnp@GLIBC_2.39`, and the R35S ships glibc
@@ -437,13 +444,47 @@ report() {
 }
 
 # `--verify` prints the live texture count, so "the texture loaded" is asserted
-# rather than assumed from the absence of an error.
-report "demo --verify"
-if remote "$dest" <<'REMOTE'
+# rather than assumed from the absence of an error. `RUST_LOG=info` also prints the
+# driver SDL2 selected for audio, which is the only proof that it is not OSS/dummy.
+report "demo --verify (textures + audio driver)"
+demo_log="$work/demo.log"
+if remote "$dest" <<'REMOTE' >"$demo_log" 2>&1
 cd "$1" || exit 1
-./giochi-demo --verify 2>&1
+RUST_LOG=info ./giochi-demo --verify 2>&1
 REMOTE
-then :; else failures=$((failures + 1)); fi
+then
+    sed -e 's/^/  /' "$demo_log"
+    if grep -q "audio driver: alsa" "$demo_log"; then :; else
+        echo "  FAIL the SDL2 audio driver is not 'alsa'; 'opened the device' is not proof" >&2
+        failures=$((failures + 1))
+    fi
+else
+    sed -e 's/^/  /' "$demo_log" >&2
+    failures=$((failures + 1))
+fi
+
+# `GL_VERSION` is the same on panfrost and on softpipe. This reads `GL_RENDERER`, the
+# only string that distinguishes them, and fails when the demo is rendering on the CPU.
+report "GPU capability (GL_RENDERER, not GL_VERSION)"
+gpu_log="$work/gpu.log"
+if remote "$dest" <<'REMOTE' >"$gpu_log" 2>&1
+cd "$1/bin" || exit 1
+./gpu_info 2>&1
+REMOTE
+then
+    sed -e 's/^/  /' "$gpu_log"
+    if grep -q "GL_RENDERER" "$gpu_log"; then :; else
+        echo "  FAIL gpu_info did not print GL_RENDERER" >&2
+        failures=$((failures + 1))
+    fi
+    if grep -Eqi 'GL_RENDERER = .*(softpipe|swrast|llvmpipe|software)' "$gpu_log"; then
+        echo "  FAIL the renderer is software; the GPU is not being used" >&2
+        failures=$((failures + 1))
+    fi
+else
+    sed -e 's/^/  /' "$gpu_log" >&2
+    failures=$((failures + 1))
+fi
 
 report "demo --frames $frames --quadro"
 if remote "$dest" "$frames" <<'REMOTE'
@@ -594,12 +635,68 @@ else
     failures=$((failures + 1))
 fi
 
-report "3D mini_fps --frames $frames --auto"
-if remote "$dest" "$frames" <<'REMOTE'
+# ADR-080 / issue #18 item 4. Decodes a 1×1 PNG and a 1×1 JPEG through `IMG_Load_RW`
+# with no format flag requested. "The flag says PNG is there" is not the question; this
+# is. `nm` reports whether the image's libSDL2_image carries the embedded `stbi_`
+# decoder, which is the marker the rules document names.
+report "image codecs by consequence (1x1 PNG + JPEG, ADR-080)"
+image_log="$work/image.log"
+if remote "$dest" <<'REMOTE' >"$image_log" 2>&1
 cd "$1/bin" || exit 1
-./mini_fps --frames "$2" --auto 2>&1
+if [ -x ./image_probe ]; then
+    ./image_probe 2>&1
+else
+    echo "image_probe not deployed"
+fi
+lib=$(ls /usr/lib/libSDL2_image-2.0.so.0 2>/dev/null | head -1)
+if [ -n "$lib" ] && command -v nm >/dev/null 2>&1; then
+    count=$(nm -D "$lib" 2>/dev/null | grep -c ' stbi_')
+    echo "stbi_symbols=$count"
+else
+    echo "stbi_symbols=unknown"
+fi
 REMOTE
-then :; else failures=$((failures + 1)); fi
+then
+    sed -e 's/^/  /' "$image_log"
+    if grep -q "both formats decode" "$image_log"; then :; else
+        echo "  note: a format did not decode; the ADR-034 probe stays until it does" >&2
+    fi
+else
+    sed -e 's/^/  /' "$image_log" >&2
+    failures=$((failures + 1))
+fi
+
+# `draw_calls=` comes from the renderer's own counters, and `peak_rss_kb` from
+# `/proc/<pid>/status` sampled while the process runs (busybox has no `/usr/bin/time`).
+# R10: the numbers are printed whether or not they look good; only a non-zero exit is a
+# failure.
+report "3D mini_fps --frames $frames --auto (draws + RSS)"
+mini_log="$work/mini_fps.log"
+if remote "$dest" "$frames" <<'REMOTE' >"$mini_log" 2>&1
+cd "$1/bin" || exit 1
+./mini_fps --frames "$2" --auto > /tmp/giochi-mini.out 2>&1 &
+pid=$!
+peak=0
+while kill -0 "$pid" 2>/dev/null; do
+    value=$(sed -n 's/^VmHWM:[[:space:]]*\([0-9]*\).*/\1/p' "/proc/$pid/status" 2>/dev/null)
+    [ -n "$value" ] && peak=$value
+    sleep 1
+done
+wait "$pid"
+status=$?
+cat /tmp/giochi-mini.out
+echo "peak_rss_kb=$peak"
+exit $status
+REMOTE
+then
+    sed -e 's/^/  /' "$mini_log"
+    draws=$(sed -n 's/.*draw_calls=\([0-9]*\).*/\1/p' "$mini_log" | tail -1)
+    peak=$(sed -n 's/^peak_rss_kb=\([0-9]*\)$/\1/p' "$mini_log" | tail -1)
+    echo "  measured: draws/frame=${draws:-missing} peak_rss_kb=${peak:-missing}"
+else
+    sed -e 's/^/  /' "$mini_log" >&2
+    failures=$((failures + 1))
+fi
 
 # The balance game is the latency check a human can actually make, so it is run
 # often enough to be trusted. `--auto` because nobody is holding the stick here;
