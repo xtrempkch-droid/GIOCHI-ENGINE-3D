@@ -80,7 +80,7 @@ tobj = "4"
 # Phase 19. `notify` 6 rather than 7 or 8: it declares MSRV 1.60, so turning on
 # `hot_reload` does not raise the engine's measured 1.86 floor (ADR-046). The API used
 # here (`recommended_watcher`, `Watcher::watch`) has not changed since 5.
-notify = "8"
+notify = "9"
 # Phase 20/21. The pin is set by MSRV, not by novelty: turning `devtools` on must not
 # raise the workspace floor (ADR-046, ADR-052, ADR-061). Measured from the crates.io
 # index on 2026-11-17:
