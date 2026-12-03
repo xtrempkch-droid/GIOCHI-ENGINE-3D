@@ -10,7 +10,7 @@ language through a C ABI. **2D** through `sdl2::render`, and **3D** through Open
 over EGL in a separate crate. Primary target: `aarch64-unknown-linux-gnu` (Linux consoles
 with KMSDRM); development on `x86_64-unknown-linux-gnu`.
 
-> **Status: 0.5.3, phase 41 (GIOCHI RACER) delivered.** Phases 0–24: the Growth Pack (hot
+> **Status: 0.5.4, phase 41 (GIOCHI RACER) delivered.** Phases 0–24: the Growth Pack (hot
 > reload, devtools, UI, particles, animation, physics) plus the networking layer; phases
 > 30–40 the **visual editor**; phase 41 the **racer**; and **C ABI v7**. The workspace,
 > the SDL2 platform layer, the fixed-timestep loop, the 2D renderer with opaque texture

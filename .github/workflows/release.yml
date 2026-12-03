@@ -145,12 +145,17 @@ jobs:
       - name: Install ARM64 SDL2 libraries
         # One script for both workflows: it resolves the arm64 runtime closure and
         # extracts it into a sysroot instead of registering arm64 packages in the
-        # runner's dpkg, which cannot work (arm64 postinst on an x86_64 core). The
-        # script prints the sysroot on its last line; the build below reads
-        # `CROSS_SYSROOT` from the environment.
+        # runner's dpkg, which cannot work (arm64 postinst on an x86_64 core). Its stdout
+        # is *only* the sysroot path, so a plain `$(...)` is the whole protocol; the
+        # `-d` test is the guard that turns a broken protocol into a clear failure here
+        # instead of in the linker.
         run: |
-          sysroot="$(sudo ./scripts/install-arm64-deps.sh | tail -1)"
-          test -n "$sysroot"
+          set -euo pipefail
+          sysroot="$(sudo ./scripts/install-arm64-deps.sh)"
+          if [[ ! -d "$sysroot" ]]; then
+            echo "error: install-arm64-deps.sh returned '$sysroot', which is not a directory" >&2
+            exit 1
+          fi
           echo "CROSS_SYSROOT=$sysroot" >> "$GITHUB_ENV"
           echo "captured sysroot: $sysroot"
 

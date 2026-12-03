@@ -6,7 +6,35 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.2.
+Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.4.
+
+## [0.5.4] — 2026-12-03
+
+Correção de release: a `v0.5.3` publicada estava correta, mas duas coisas impediam a
+próxima tag de passar. Nenhuma assinatura da C ABI v7 mudou; a ABI continua 7 e
+`giochi_engine_version()` passa a responder `0x0005_0004`.
+
+### Corrigido — `install-arm64-deps.sh` escrevia progresso no stdout
+
+O contrato do script passou a ser: **uma linha no stdout, o caminho do sysroot**; tudo o
+mais vai para o stderr. A versão anterior pedia `tail -1` aos chamadores, e o
+`apt-get download` escreve `Fetched 42.4 kB in 1s (74.6 kB/s)` no stdout — o job de
+release capturou essa linha como `CROSS_SYSROOT` e morreu antes de compilar:
+
+```text
+error: CROSS_SYSROOT=Fetched 42.4 kB in 1s (74.6 kB/s) does not exist
+```
+
+(run `47123633213`, 2026-12-03). O script agora guarda o stdout do chamador em `fd 3` e
+aponta o stdout para o stderr, de modo que nem o `apt-get install` do amd64 (488 linhas
+medidas) nem uma chamada futura podem entrar na resposta. Os dois workflows validam o
+valor capturado com `[[ -d "$sysroot" ]]`, para que um protocolo quebrado falhe com uma
+mensagem clara em vez de no linker.
+
+### Nota — `v0.5.3.1` não é uma tag válida
+
+`scripts/check-version.sh --tag` compara a tag com a versão do workspace, que tem três
+componentes. Uma tag `v0.5.3.1` é recusada por desenho; este release é o `v0.5.4`.
 
 ## [0.5.3] — 2026-12-03
 

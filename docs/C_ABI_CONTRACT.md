@@ -4,7 +4,7 @@
 part III (frame statistics), `4` for part IV (networking), `5` for part V (2D physics),
 `6` for parts VI–IX (particles, animation, console, hot reload), `7` for the audio buses
 (additive inside part I). Current value: **`7`**.
-**Engine version: `0.5.3`**
+**Engine version: `0.5.4`**
 **Status: authoritative.** This document is the law of the project. If a Rust type
 cannot be expressed in the C form below, the *type* is redesigned — the contract
 is never relaxed.

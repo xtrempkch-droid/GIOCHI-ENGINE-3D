@@ -56,7 +56,19 @@
 #   sudo scripts/install-arm64-deps.sh --sysroot DIR
 #   SYSROOT=/path sudo -E scripts/install-arm64-deps.sh
 #
-# Prints the sysroot path on the last line so a workflow can capture it.
+# # Output contract
+#
+# stdout carries **one line: the sysroot path**, and nothing else. Every progress
+# message, warning and download goes to stderr. `sysroot="$(sudo ... )"` is therefore
+# correct, and a caller never has to guess which line is the answer.
+#
+# This is not cosmetic. The first version printed progress to stdout and told callers to
+# take `tail -1`; `apt-get download` writes its own "Fetched 42.4 kB in 1s" line to
+# stdout, so the release job captured that as `CROSS_SYSROOT` and the build died with
+#
+#   error: CROSS_SYSROOT=Fetched 42.4 kB in 1s (74.6 kB/s) does not exist
+#
+# before compiling anything (run 47123633213, 2026-12-03).
 set -euo pipefail
 
 sysroot="${SYSROOT:-/tmp/r35s-sysroot}"
@@ -88,8 +100,22 @@ if [[ -z "$codename" ]]; then
     exit 1
 fi
 
-echo "==> release: ${PRETTY_NAME:-unknown} (codename '$codename')"
-echo "==> sysroot: $sysroot"
+# Diagnostics on stderr; stdout is reserved for the sysroot path (see the header).
+#
+# fd 3 keeps the caller's stdout (the pipe `$(...)` reads) and the real stdout is pointed
+# at stderr, so *nothing* below can leak into the answer -- not apt-get's "Setting up
+# gcc-13-aarch64-linux-gnu ..." during the amd64 install, not `dpkg -x`, not a future
+# addition. The single `>&3` at the end is the only write to the caller.
+#
+# Redirecting each command instead was measured to be whack-a-mole: `apt-get download`
+# was caught, and the amd64 `apt-get install` still put 488 lines on stdout (run
+# 47123633213 captured "Fetched 42.4 kB in 1s (74.6 kB/s)" as the sysroot).
+exec 3>&1 1>&2
+log() { echo "==> $*"; }
+warn() { echo "warning: $*"; }
+
+log "release: ${PRETTY_NAME:-unknown} (codename '$codename')"
+log "sysroot: $sysroot"
 
 # The amd64 half: build tooling only, installed normally. None of these packages has an
 # arm64 twin here, so they cannot conflict with the host's own state.
@@ -149,7 +175,7 @@ trap 'rm -rf "$work"' EXIT
 # Resolve the arm64 runtime closure without installing anything. `--print-uris` runs
 # the resolver and prints the `.deb` URLs; the amd64 entries in that output are the
 # host's own already-installed packages, which are filtered out by filename.
-echo "==> resolving the arm64 runtime closure"
+log "resolving the arm64 runtime closure"
 mapfile -t uris < <(
     DEBIAN_FRONTEND=noninteractive apt-get install --print-uris -y \
         --no-install-recommends "${runtime[@]}" 2>/dev/null |
@@ -159,11 +185,11 @@ if ((${#uris[@]} == 0)); then
     echo "error: apt resolved no arm64 packages; is the arm64 ports index reachable?" >&2
     exit 1
 fi
-echo "==> ${#uris[@]} arm64 runtime package(s)"
+log "${#uris[@]} arm64 runtime package(s)"
 
 # `apt-get download` for the `-dev` packages: exact names, no resolution. A missing
 # entry fails loudly here rather than as "SDL2_image not found" from pkg-config later.
-echo "==> downloading ${#dev[@]} arm64 -dev package(s)"
+log "downloading ${#dev[@]} arm64 -dev package(s)"
 for package in "${dev[@]}"; do
     (cd "$work" && DEBIAN_FRONTEND=noninteractive apt-get download "$package")
 done
@@ -179,7 +205,7 @@ done
 for deb in "$work"/*.deb; do
     dpkg -x "$deb" "$sysroot"
 done
-echo "==> extracted $((index + ${#dev[@]})) package(s)"
+log "extracted $((index + ${#dev[@]})) package(s)"
 
 # Ubuntu 24.04 is merged-/usr: `/lib`, `/bin` and `/sbin` are symlinks created by the
 # base system's maintainer scripts, not files shipped inside any `.deb`. `dpkg -x`
@@ -216,12 +242,14 @@ fi
 # are present before handing the sysroot to a twenty-minute build.
 for soname in libpng16.so.16 libX11.so.6 libasound.so.2 libdrm.so.2; do
     [[ -e "$lib_dir/$soname" ]] ||
-        echo "warning: $soname missing from $lib_dir; the link may fail" >&2
+        warn "$soname missing from $lib_dir; the link may fail"
 done
 
-echo "==> arm64 SDL2 satellites in $lib_dir:"
+log "arm64 SDL2 satellites in $lib_dir:"
 find "$lib_dir" -maxdepth 1 -name "libSDL2_*" -print 2>/dev/null | sort | head -12
 echo
-echo "==> CROSS_SYSROOT=$sysroot"
+log "CROSS_SYSROOT=$sysroot"
 echo "    CROSS_SYSROOT=$sysroot scripts/build-aarch64.sh --release"
-echo "$sysroot"
+
+# The one and only line on the caller's stdout.
+printf '%s\n' "$sysroot" >&3

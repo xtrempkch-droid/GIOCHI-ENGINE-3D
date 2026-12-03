@@ -74,7 +74,7 @@ pub const VERSION_MAJOR: u32 = 0;
 /// Minor component of [`VERSION`].
 pub const VERSION_MINOR: u32 = 5;
 /// Patch component of [`VERSION`].
-pub const VERSION_PATCH: u32 = 3;
+pub const VERSION_PATCH: u32 = 4;
 
 /// Version of **part I** of the C ABI (the 2D surface), described by
 /// `docs/C_ABI_CONTRACT.md` §1–§7.
