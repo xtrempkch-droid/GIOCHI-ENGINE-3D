@@ -3,25 +3,76 @@
 #
 # Two things are needed that `bundled` does not provide:
 #
-#   1. The ARM64 SDL2 satellites. `bundled` builds *core* SDL2 from source, but the
+#   1. The ARM64 SDL2 libraries. `bundled` builds *core* SDL2 from source, but the
 #      `image`, `mixer` and `ttf` features link the **system** SDL2_image,
 #      SDL2_mixer and SDL2_ttf. For a cross build those must exist for aarch64.
 #   2. The ARM64 cross toolchain (`aarch64-linux-gnu-gcc`).
 #
-# The recipe is Debian/Ubuntu multiarch: `dpkg --add-architecture arm64` plus the
-# ports.ubuntu.com mirror, because archive.ubuntu.com carries amd64 only.
+# # Why this extracts instead of installing
 #
-# Two details that are easy to get wrong, and both cost a red CI run:
+# The previous version ran `apt-get install libsdl2-*:arm64` on the runner. That
+# registers arm64 packages in the runner's own dpkg database, and it fails in two
+# measured ways:
 #
-#   * The existing (amd64) sources must be pinned with `Architectures: amd64`
-#     first. Without it apt tries to fetch arm64 from the amd64 mirror and 404s.
-#   * The ports suite must be the **runner's own** codename. Hard-coding `noble` on
-#     a newer runner mixes indexes from two releases, and the libc packages then
-#     conflict: `libcrypt-dev:amd64 Breaks libcrypt-dev:arm64 (!= <newer>)`.
+#   * on a runner that already has its own amd64 packages, apt answers
+#     `E: Unable to correct problems, you have held broken packages` (cross-compile job
+#     47069509690, 2026-12-03) — a conflict between the runner's state and the arm64
+#     index, not a missing package;
+#   * on a clean image it gets further and then dies running the *arm64* postinst on an
+#     x86_64 core: `/var/lib/dpkg/info/python3.12-minimal.postinst: /usr/bin/python3.12:
+#     Exec format error`.
+#
+# Neither is about the engine, and both are fixed by never touching the host dpkg
+# database for arm64: the `.deb` files are downloaded, extracted with `dpkg -x` into a
+# sysroot, and `CROSS_SYSROOT` points the build at it. That is the same shape
+# `scripts/build-aarch64.sh --container` already uses, and the sysroot is also what
+# `scripts/hardware-check.sh` expects.
+#
+# # Why the runtime closure and not just the four SDL2 packages
+#
+# GNU ld is asked to produce an executable, so it refuses to leave *any* undefined
+# symbol in the shared libraries it links against. `libSDL2.so` alone needs libX11,
+# libdrm, libgbm, ALSA, PulseAudio, libdecor, libxkbcommon and Wayland; the satellites
+# add libpng, libjpeg, libwebp and HarfBuzz. Extracting only the eight SDL2 packages
+# therefore downloads cleanly and then fails at the first real link with a wall of
+# `undefined reference to png_read_image@PNG16_0`. The runtime closure is resolved with
+# `apt-get install --print-uris` (a resolution with no install and no maintainer
+# script) and every `_arm64.deb` it names is extracted too.
+#
+# The `-dev` packages cannot go through that resolution: `libglib2.0-dev:arm64`
+# depends on `libglib2.0-dev-bin:arm64`, which Ubuntu publishes for the *host*
+# architecture only, so the closure can never be satisfied by design:
+#
+#   libglib2.0-dev:arm64 : Depends: libglib2.0-dev-bin:arm64 (= 2.80.0-6ubuntu3.10)
+#                          Depends: libglib2.0-dev-bin-linux:arm64 (= ...)
+#   E: Unable to correct problems, you have held broken packages.
+#
+# Nothing here builds GLib, so the four `-dev` packages are fetched by name with
+# `apt-get download`, which resolves nothing and installs nothing. They carry only the
+# headers, the `.pc` files and the `libSDL2*.so` linker symlinks.
 #
 # Usage:
-#   sudo scripts/install-arm64-deps.sh
+#   sudo scripts/install-arm64-deps.sh                  # sysroot at /tmp/r35s-sysroot
+#   sudo scripts/install-arm64-deps.sh --sysroot DIR
+#   SYSROOT=/path sudo -E scripts/install-arm64-deps.sh
+#
+# Prints the sysroot path on the last line so a workflow can capture it.
 set -euo pipefail
+
+sysroot="${SYSROOT:-/tmp/r35s-sysroot}"
+
+usage() {
+    sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --sysroot) sysroot="${2:-}"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "error: unknown option: $1 (try --help)" >&2; exit 2 ;;
+    esac
+done
+[[ -n "$sysroot" ]] || { echo "error: --sysroot needs a directory" >&2; exit 2; }
 
 if [[ "$(id -u)" != "0" ]]; then
     echo "error: run as root (sudo scripts/install-arm64-deps.sh)" >&2
@@ -38,23 +89,23 @@ if [[ -z "$codename" ]]; then
 fi
 
 echo "==> release: ${PRETTY_NAME:-unknown} (codename '$codename')"
+echo "==> sysroot: $sysroot"
 
-# 1. Pin the amd64 sources. `ubuntu.sources` is the deb822 file on 24.04+;
-#    older images still use the one-line `sources.list` format.
-changed_amd64=0
+# The amd64 half: build tooling only, installed normally. None of these packages has an
+# arm64 twin here, so they cannot conflict with the host's own state.
+DEBIAN_FRONTEND=noninteractive apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    build-essential cmake pkg-config file curl ca-certificates \
+    gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+# The arm64 half: an index only, no `dpkg --add-architecture` and no install. Pin the
+# existing sources to amd64 first, or apt tries to fetch arm64 from the amd64 mirror.
 for file in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/debian.sources; do
     [[ -f "$file" ]] || continue
     if ! grep -q '^Architectures:' "$file"; then
         sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' "$file"
-        changed_amd64=1
     fi
 done
-if [[ "$changed_amd64" == "0" ]] && ! grep -rqs '^Architectures: amd64' /etc/apt/sources.list.d/; then
-    echo "==> warning: no deb822 sources found to pin to amd64; assuming they already are"
-fi
-
-# 2. Add the ARM64 ports mirror for the same release.
-dpkg --add-architecture arm64
 cat > /etc/apt/sources.list.d/arm64-ports.sources <<EOF
 Types: deb
 URIs: http://ports.ubuntu.com/ubuntu-ports
@@ -62,19 +113,115 @@ Suites: ${codename} ${codename}-updates ${codename}-security
 Components: main universe
 Architectures: arm64
 EOF
-
 apt-get update -qq
 
-# 3. Install. `build-essential`/`cmake`/`pkg-config` are only needed on a bare
-#    image; on a runner they are already there and apt says so.
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-    build-essential cmake pkg-config file \
-    gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-    libsdl2-image-dev:arm64 libsdl2-mixer-dev:arm64 libsdl2-ttf-dev:arm64
+# Runtime packages whose dependency closure the linker needs. The `-dev` names are
+# deliberately absent: their closure is unsatisfiable on the host architecture.
+runtime=(
+    libsdl2-2.0-0:arm64
+    libsdl2-image-2.0-0:arm64
+    libsdl2-mixer-2.0-0:arm64
+    libsdl2-ttf-2.0-0:arm64
+    # Only the QEMU smoke needs these: the EGL/GLES loaders and the software DRI
+    # driver that `SDL_VIDEODRIVER=offscreen` goes through. They live in the same
+    # sysroot so that one `QEMU_LD_PREFIX` covers the loader, SDL2 and GL.
+    libegl1:arm64
+    libgles2:arm64
+    libegl-mesa0:arm64
+    libgl1-mesa-dri:arm64
+    libgbm1:arm64
+)
+# ... and the four that carry the headers, the `.pc` files and the `.so` symlinks.
+dev=(
+    libsdl2-dev:arm64
+    libsdl2-image-dev:arm64
+    libsdl2-mixer-dev:arm64
+    libsdl2-ttf-dev:arm64
+)
 
-echo "==> arm64 SDL2 satellites:"
-ls -1 /usr/lib/aarch64-linux-gnu/libSDL2_* 2>/dev/null || {
-    echo "error: the arm64 SDL2 satellites are still missing" >&2
+# Fresh sysroot, so a rerun cannot mix two package versions. `dpkg -x` writes the file
+# tree and nothing else: no maintainer scripts, no registration, no binary executed.
+rm -rf "$sysroot"
+mkdir -p "$sysroot"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# Resolve the arm64 runtime closure without installing anything. `--print-uris` runs
+# the resolver and prints the `.deb` URLs; the amd64 entries in that output are the
+# host's own already-installed packages, which are filtered out by filename.
+echo "==> resolving the arm64 runtime closure"
+mapfile -t uris < <(
+    DEBIAN_FRONTEND=noninteractive apt-get install --print-uris -y \
+        --no-install-recommends "${runtime[@]}" 2>/dev/null |
+        grep -oE "https?://[^']+_arm64\.deb" | sort -u
+)
+if ((${#uris[@]} == 0)); then
+    echo "error: apt resolved no arm64 packages; is the arm64 ports index reachable?" >&2
     exit 1
-}
-echo "==> done"
+fi
+echo "==> ${#uris[@]} arm64 runtime package(s)"
+
+# `apt-get download` for the `-dev` packages: exact names, no resolution. A missing
+# entry fails loudly here rather than as "SDL2_image not found" from pkg-config later.
+echo "==> downloading ${#dev[@]} arm64 -dev package(s)"
+for package in "${dev[@]}"; do
+    (cd "$work" && DEBIAN_FRONTEND=noninteractive apt-get download "$package")
+done
+
+# The URLs print as `'URL' filename size hash`; take the URL only. Sequential curl with
+# `-f` so a 404 is an error rather than an HTML page extracted as a `.deb`.
+index=0
+for url in "${uris[@]}"; do
+    index=$((index + 1))
+    curl -fsSL --retry 3 -o "$work/runtime-$index.deb" "$url"
+done
+
+for deb in "$work"/*.deb; do
+    dpkg -x "$deb" "$sysroot"
+done
+echo "==> extracted $((index + ${#dev[@]})) package(s)"
+
+# Ubuntu 24.04 is merged-/usr: `/lib`, `/bin` and `/sbin` are symlinks created by the
+# base system's maintainer scripts, not files shipped inside any `.deb`. `dpkg -x`
+# therefore produces a root where `/lib` does not exist, and anything that resolves the
+# ELF interpreter through the root — QEMU's `-L`, which sees the binary's
+# `/lib/ld-linux-aarch64.so.1` — fails with `Could not open
+# '/lib/ld-linux-aarch64.so.1': No such file or directory`. The loader is in the
+# sysroot, at `usr/lib`; it is only the merged-/usr symlink that is missing.
+for dir in lib bin sbin; do
+    [[ -e "$sysroot/$dir" || -L "$sysroot/$dir" ]] && continue
+    [[ -d "$sysroot/usr/$dir" ]] || continue
+    ln -s "usr/$dir" "$sysroot/$dir"
+done
+
+# The three satellites are what the build actually links; a silent partial extraction
+# would surface much later as an "undefined reference to IMG_Load".
+lib_dir=""
+for candidate in \
+    "$sysroot/usr/lib/aarch64-linux-gnu" \
+    "$sysroot/usr/lib"; do
+    if [[ -e "$candidate/libSDL2_image.so" ]]; then
+        lib_dir="$candidate"
+        break
+    fi
+done
+
+if [[ -z "$lib_dir" ]]; then
+    echo "error: the arm64 SDL2 satellites were not extracted into $sysroot" >&2
+    find "$sysroot" -maxdepth 5 -name 'libSDL2*' 2>/dev/null | head >&2
+    exit 1
+fi
+
+# The closure is the part that used to fail at link time, so prove a few of its members
+# are present before handing the sysroot to a twenty-minute build.
+for soname in libpng16.so.16 libX11.so.6 libasound.so.2 libdrm.so.2; do
+    [[ -e "$lib_dir/$soname" ]] ||
+        echo "warning: $soname missing from $lib_dir; the link may fail" >&2
+done
+
+echo "==> arm64 SDL2 satellites in $lib_dir:"
+find "$lib_dir" -maxdepth 1 -name "libSDL2_*" -print 2>/dev/null | sort | head -12
+echo
+echo "==> CROSS_SYSROOT=$sysroot"
+echo "    CROSS_SYSROOT=$sysroot scripts/build-aarch64.sh --release"
+echo "$sysroot"

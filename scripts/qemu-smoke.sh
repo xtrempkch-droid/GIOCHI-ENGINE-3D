@@ -7,9 +7,11 @@
 # regression in the dynamic loader, a glibc symbol or a missing driver shows up here.
 #
 # The 2D demo runs on `SDL_VIDEODRIVER=dummy`; the 3D binaries need `offscreen`, which is
-# SDL's EGL driver with no window. QEMU's user-mode loader needs the ARM64 sysroot for
-# the dynamic loader and the Mesa/GL libraries (`libegl-mesa0:arm64`,
-# `libgl1-mesa-dri:arm64`), installed by the workflow before this script runs.
+# SDL's EGL driver with no window. QEMU's user-mode loader needs an ARM64 root for the
+# dynamic loader and the Mesa/GL libraries (`libegl-mesa0:arm64`,
+# `libgl1-mesa-dri:arm64`). `scripts/install-arm64-deps.sh` puts all of that into the
+# sysroot it extracts, so `QEMU_SYSROOT` can be that one directory — and it defaults to
+# `CROSS_SYSROOT`, which the workflow already exports for the build.
 #
 # Usage:
 #   scripts/qemu-smoke.sh                       # debug binaries already built
@@ -73,15 +75,16 @@ fi
 target_dir="${CARGO_TARGET_DIR:-$repo_root/target}/$target/$profile"
 [[ -d "$target_dir" ]] || die "$target_dir does not exist; run with --build"
 
-# QEMU's `-L` is the guest root. On a Debian/Ubuntu runner the multiarch packages put
-# the loader at `/lib/ld-linux-aarch64.so.1` and the libraries at `/lib/aarch64-linux-gnu`,
-# so the host root is already the right prefix and no `-L` is needed. A device sysroot is
-# opt-in through QEMU_SYSROOT, because prefixing with it hides the multiarch libraries
-# the runner installed.
+# QEMU's `-L` is the guest root. On a Debian/Ubuntu runner with multiarch packages the
+# loader sits at `/lib/ld-linux-aarch64.so.1` and the libraries at
+# `/lib/aarch64-linux-gnu`, so the host root is already the right prefix. This workflow
+# does *not* install arm64 packages (their maintainer scripts cannot run on the host),
+# so the root is the extracted sysroot: `QEMU_SYSROOT`, defaulting to `CROSS_SYSROOT`.
 qemu_args=()
-if [[ -n "${QEMU_SYSROOT:-}" ]]; then
-    [[ -d "$QEMU_SYSROOT" ]] || die "QEMU_SYSROOT=$QEMU_SYSROOT does not exist"
-    qemu_args+=(-L "$QEMU_SYSROOT")
+qemu_root="${QEMU_SYSROOT:-${CROSS_SYSROOT:-}}"
+if [[ -n "$qemu_root" ]]; then
+    [[ -d "$qemu_root" ]] || die "QEMU_SYSROOT/CROSS_SYSROOT=$qemu_root does not exist"
+    qemu_args+=(-L "$qemu_root")
 fi
 
 # Software Mesa is the only GL available under user-mode QEMU. `GIOCHI_AUDIO=silent`

@@ -259,7 +259,20 @@ export RUSTFLAGS="${RUSTFLAGS:-} $target_rustflags"
 
 # A plain sysroot is not in gcc's default search path; a multiarch directory is.
 if [[ -n "${CROSS_SYSROOT:-}" ]]; then
-    export RUSTFLAGS="$RUSTFLAGS -Lnative=$lib_dir"
+    # `-L` finds the libraries named on the command line, but it does not find the
+    # libraries *those* need: ld resolves a shared object's DT_NEEDED entries through
+    # `-rpath-link` (and the sysroot), never through `-L`. Without this a sysroot that
+    # contains libSDL2_image.so still fails the final link with a wall of
+    # `undefined reference to png_read_image@PNG16_0`, because libpng is present in the
+    # sysroot and invisible to that search. Every directory under the sysroot that
+    # holds a shared object is added, because Debian hides some (libpulsecommon) in a
+    # private subdirectory that the library's recorded RUNPATH points at by absolute
+    # path — a path that does not exist on the host.
+    rpath_args=()
+    while IFS= read -r dir; do
+        rpath_args+=("-Clink-arg=-Wl,-rpath-link,$dir")
+    done < <(find "$CROSS_SYSROOT" -name '*.so*' -printf '%h\n' 2>/dev/null | sort -u)
+    export RUSTFLAGS="$RUSTFLAGS -Lnative=$lib_dir ${rpath_args[*]}"
 
     # SDL2's CMake probes X11, Wayland, EGL, PulseAudio and sndio through
     # pkg-config, which knows nothing about CMAKE_FIND_ROOT_PATH. Left alone it

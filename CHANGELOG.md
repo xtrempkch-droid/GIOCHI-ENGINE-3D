@@ -8,12 +8,50 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.2.
 
-## [0.5.3] — não publicado
+## [0.5.3] — 2026-12-03
 
 O que estava em `[Unreleased]` é 0.5.3. Aditivo: nenhuma assinatura da C ABI v7 mudou, e as
 adições de ABI são funções novas (`giochi_renderer3d_set_fog`,
 `giochi_renderer3d_set_frustum_culling`, `giochi_renderer3d_set_bloom`), nada removido nem
 reordenado.
+
+### Corrigido — o CI de cross-compile instalava arm64 no runner e falhava
+
+`scripts/install-arm64-deps.sh` fazia `apt-get install libsdl2-*:arm64`. Isso regista
+pacotes arm64 no dpkg do runner, e falha de duas formas medidas: `E: Unable to correct
+problems, you have held broken packages` (job `47069509690`) e, numa imagem limpa,
+`/usr/bin/python3.12: Exec format error` — um `postinst` arm64 a correr num core x86_64.
+A closure arm64 dos `-dev` é insatisfazível por desenho (`libglib2.0-dev:arm64` depende de
+`libglib2.0-dev-bin:arm64`, que a Ubuntu publica só para o host).
+
+O script passou a **extrair** em vez de instalar: resolve a closure de runtime com
+`apt-get install --print-uris`, descarrega os `.deb` arm64 (runtime + os quatro `-dev`) e
+extrai tudo com `dpkg -x` para um sysroot. Nenhum pacote arm64 entra no dpkg do host, e
+nenhum `postinst` corre. `scripts/build-aarch64.sh` passou a emitir
+`-Wl,-rpath-link` para cada directoria do sysroot com `.so`: `-L` encontra a biblioteca
+nomeada na linha de comando, mas o `ld` resolve os `DT_NEEDED` dela por `-rpath-link`, e
+sem isso o link morria em `undefined reference to png_read_image@PNG16_0`.
+
+O mesmo sysroot serve o smoke de QEMU: o script inclui `libegl1`, `libgles2`,
+`libegl-mesa0`, `libgl1-mesa-dri` e `libgbm1`, e recria o layout merged-`/usr`
+(`/lib -> usr/lib`) que vem dos `postinst` e não de nenhum `.deb`. O job `link` passa a
+exportar `CROSS_SYSROOT` a partir da última linha do script, e `qemu-smoke.sh` usa-o como
+raiz do QEMU quando `QEMU_SYSROOT` não está definido. Validado num `ubuntu:24.04` limpo:
+113 pacotes extraídos, `--workspace --all-targets` ligado, e o smoke dos três binários
+passou.
+
+### Corrigido — o primeiro `v0.5.3` publicado foi construído a partir de `28508bd`
+
+O release `v0.5.3` (run `47069127685`) correu a partir de `28508bd`, o commit do bump de
+dependências, cuja árvore ainda dizia `0.5.1`: o `include/giochi.h` do arquivo publicado
+documenta `0.5.1` e o tarball não traz `docs/regras.md` nem a secção `[0.5.3]` deste
+changelog. A tag apontava para `7bd65ae`, não para o que foi construído. O release foi
+refeito a partir da tag, com a verificação `check-version.sh --tag` como passo bloqueante
+antes de qualquer build; os assets publicados passam a ser 0.5.3 e incluem
+`giochi-engine-*-source.tar.gz` + `SHA256SUMS` (issue #23).
+
+Uma tag de quatro componentes (`v0.5.3.1`) é rejeitada pela mesma verificação: a versão do
+workspace é `0.5.3`, e o gate compara as duas.
 
 ### Corrigido — a versão do workspace não batia com a tag `v0.5.2`
 

@@ -41,25 +41,44 @@ them the link fails with:
 
 `scripts/build-aarch64.sh` detects that situation and prints what to install.
 
-#### Option A — Debian/Ubuntu multiarch (what CI does)
+#### Option A — an extracted sysroot (what CI does)
 
-Verified on Ubuntu 24.04. `dpkg --add-architecture arm64` alone is not enough:
-the default Ubuntu sources have no `Architectures:` field, so apt would try to
-fetch arm64 from the amd64 mirror and 404. Pin the existing stanzas to `amd64`
-first, then add the arm64 ports mirror:
+`scripts/install-arm64-deps.sh` downloads the arm64 packages and *extracts* them into a
+sysroot with `dpkg -x`; it never adds `arm64` to the host's dpkg database:
 
 ```bash
-sudo scripts/install-arm64-deps.sh
+sysroot="$(sudo scripts/install-arm64-deps.sh | tail -1)"
+CROSS_SYSROOT="$sysroot" scripts/build-aarch64.sh --release
 ```
 
-That script is the whole recipe, and CI calls it too:
+Installing was measured to fail in two ways that have nothing to do with the engine:
 
-1. pin the existing (amd64) sources with `Architectures: amd64`, or apt tries to fetch
-   arm64 from the amd64 mirror and 404s;
-2. `dpkg --add-architecture arm64` and add the `ports.ubuntu.com` mirror;
-3. install the ARM64 SDL2 satellites and the cross toolchain.
+- on a runner that already has its own amd64 packages, apt answers
+  `E: Unable to correct problems, you have held broken packages` (job `47069509690`,
+  2026-12-03) — the arm64 `-dev` closure is unsatisfiable on the host architecture by
+  design, because `libglib2.0-dev:arm64` depends on `libglib2.0-dev-bin:arm64`, which
+  Ubuntu publishes for the host only;
+- on a clean image it gets further and then runs an arm64 maintainer script on an x86_64
+  core: `/usr/bin/python3.12: Exec format error`.
 
-It derives the ports **suite from the machine's own `/etc/os-release`**. That matters:
+The script therefore does two things:
+
+1. resolves the **runtime closure** of the four SDL2 runtime packages with
+   `apt-get install --print-uris` — a resolution with no install and no maintainer
+   script — and extracts every `_arm64.deb` it names. This is the part that makes the
+   link succeed: `libSDL2.so` alone needs libX11, libdrm, libgbm, ALSA, PulseAudio,
+   libdecor, libxkbcommon and Wayland, and the satellites add libpng, libjpeg, libwebp
+   and HarfBuzz;
+2. fetches the four `-dev` packages by name with `apt-get download`, which resolves
+   nothing and installs nothing, for the headers, the `.pc` files and the `libSDL2*.so`
+   linker symlinks.
+
+It also adds the EGL/GLES loaders and the Mesa DRI driver to the same sysroot, so the
+QEMU smoke test can use one root for the loader, SDL2 and GL. Ubuntu's merged-`/usr`
+layout is recreated (`/lib -> usr/lib`) because those symlinks come from maintainer
+scripts, not from any `.deb`.
+
+The ports **suite is derived from the machine's own `/etc/os-release`**. That matters:
 hard-coding `noble` on a newer release mixes indexes from two releases and the libc
 packages then conflict outright —
 
@@ -67,15 +86,40 @@ packages then conflict outright —
 libcrypt-dev:amd64 Breaks libcrypt-dev:arm64 (!= 1:4.5.1-1)
 ```
 
-— which is exactly how the `aarch64 link` job failed once `ubuntu-latest` moved from
-24.04 to 26.04. The two jobs that need the multiarch indexes are therefore pinned to
-`ubuntu-24.04`, the release the recipe is verified on, instead of tracking
-`ubuntu-latest`.
+— which is how the `aarch64 link` job failed once `ubuntu-latest` moved from 24.04 to
+26.04. The jobs that need the arm64 index are therefore pinned to `ubuntu-24.04`, the
+release the recipe is verified on, instead of tracking `ubuntu-latest`.
 
-On Debian the mirror is `http://deb.debian.org/debian` with `Suites: bookworm`
-and component `main`; on other Ubuntu releases substitute the suite name. The
-libraries land in `/usr/lib/aarch64-linux-gnu`, which `aarch64-linux-gnu-gcc`
-searches by default and `scripts/build-aarch64.sh` detects automatically.
+`scripts/build-aarch64.sh` turns the sysroot into linker arguments: `-Lnative` for the
+libraries named directly, and `-Wl,-rpath-link` for **every** directory under it that
+holds a shared object. The second one is not optional — `-L` finds the libraries on the
+command line, but ld resolves their `DT_NEEDED` entries through `-rpath-link`, so a
+sysroot with `libSDL2_image.so` and `libpng16.so.16` still fails without it:
+
+```text
+libSDL2_image.so: undefined reference to `png_read_image@PNG16_0'
+```
+
+Debian also hides `libpulsecommon` in a private subdirectory (`.../pulseaudio/`) that
+the library's recorded `RUNPATH` names by absolute path, which is why the search covers
+the whole tree and not just `usr/lib/aarch64-linux-gnu`.
+
+#### Option A′ — Debian/Ubuntu multiarch (local machines, not CI)
+
+Still supported by `build-aarch64.sh`, which finds `/usr/lib/aarch64-linux-gnu` without
+`CROSS_SYSROOT`. Pin the existing stanzas to `amd64` first (the default Ubuntu sources
+have no `Architectures:` field, so apt would try to fetch arm64 from the amd64 mirror and
+404), then add the `ports.ubuntu.com` mirror and install:
+
+```bash
+sudo dpkg --add-architecture arm64
+# add http://ports.ubuntu.com/ubuntu-ports for the suite in /etc/os-release
+sudo apt-get update
+sudo apt-get install libsdl2-{image,mixer,ttf}-dev:arm64
+```
+
+On Debian the mirror is `http://deb.debian.org/debian` with `Suites: bookworm` and
+component `main`.
 
 #### Option B — sysroot from the target device or SDK
 
@@ -505,9 +549,10 @@ remain the source of truth and what CI runs.
 - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) `cross-check`:
   `scripts/check-aarch64.sh` — the fast, link-free check, on every push.
 - [`.github/workflows/cross-compile.yml`](../.github/workflows/cross-compile.yml)
-  `link`: the multiarch setup above, then
-  `scripts/build-aarch64.sh --workspace --all-targets`. Runs only when engine sources,
-  `cmake/`, `scripts/` or the manifests change.
+  `link`: `scripts/install-arm64-deps.sh` (extracted sysroot, `CROSS_SYSROOT` exported
+  from the step output), then `scripts/build-aarch64.sh --workspace --all-targets`, then
+  `scripts/qemu-smoke.sh` with the same root as QEMU's guest root. Runs only when engine
+  sources, `cmake/`, `scripts/` or the manifests change.
 - [`.github/workflows/release.yml`](../.github/workflows/release.yml) `build-aarch64`:
   the same recipe with `--release`, packaged into
   `giochi-engine-aarch64-unknown-linux-gnu.tar.gz` (binary, `include/giochi.h`,
@@ -519,8 +564,8 @@ steps of each job, and then on the real runners:
 | Workflow | Jobs | Result |
 |---|---|---|
 | `ci.yml` | gates, ffi, cross-check, smoke | green |
-| `cross-compile.yml` | check, link | green after pinning `ubuntu-24.04` |
-| `release.yml` | build-x86_64, build-aarch64 | same recipe as `link` |
+| `cross-compile.yml` | check, link | `check` green; `link` green after the sysroot rewrite (113 packages, `--all-targets`, QEMU smoke) |
+| `release.yml` | build-x86_64, build-aarch64, package-source | same recipe as `link` |
 
 ## Smoke test under QEMU AArch64
 
@@ -549,6 +594,10 @@ sound card, and the engine's silent path is explicit (ADR-021), not a hidden fai
 is the only GL available under QEMU — the **hardware** gate still reads `GL_RENDERER` and
 rejects it (`docs/regras.md`).
 
-CI installs `qemu-user-static`, `libegl-mesa0:arm64`, `libgles2:arm64` and
-`libgl1-mesa-dri:arm64` after the cross-build and runs the script. On a machine without
-QEMU the script prints `skipped` and exits 0; CI never takes that branch.
+CI installs `qemu-user-static` after the cross-build and runs the script with
+`CROSS_SYSROOT` — the extracted sysroot — as QEMU's guest root (`-L`), because that root
+already contains the arm64 loader, SDL2, `libegl1`/`libgles2`, `libegl-mesa0` and
+`libgl1-mesa-dri`. `scripts/install-arm64-deps.sh` adds the Mesa packages for exactly
+this step; installing them with apt instead would register arm64 packages in the runner
+and fail the same way the SDL2 install used to. On a machine without QEMU the script
+prints `skipped` and exits 0; CI never takes that branch.

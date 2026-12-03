@@ -12,7 +12,7 @@ registado na íntegra.
 
 | Item | Estado | Verificado por |
 |---|---|---|
-| Opção B: release com `.tar.gz` da crate + `sha256` | **feito** | `scripts/package-engine-source.sh` gera o workspace autônomo (só `giochi-engine` e `giochi-engine-3d`) + `SHA256SUMS` e **verifica compilando de dentro do arquivo extraído**, com SDL2 bundled e com `sdl2-system`; job `package-source` no `release.yml` anexa ao release |
+| Opção B: release com `.tar.gz` da crate + `sha256` | **feito** | `scripts/package-engine-source.sh` gera o workspace autônomo (só `giochi-engine` e `giochi-engine-3d`) + `SHA256SUMS` e **verifica compilando de dentro do arquivo extraído**, com SDL2 bundled e com `sdl2-system`; o job `package-source` do `release.yml` anexa ao release e o job `release` depende dele. O primeiro `v0.5.3` não o trazia (foi construído antes do commit de empacotamento); o release refeito a partir da tag traz |
 | Opção C: dependência git por tag | **verificado** | consumidor temporário com `giochi-engine-3d = { git = "file:///tmp/...", tag = "v0.5.1-proof", default-features = false, features = ["sdl2-system"] }` compilou (`cargo check`) |
 | Opção A: publicar em registry | **não oferecida** | exige token/registro; documentado o que faltaria |
 | `sdl2-system` documentado | **feito** | `docs/CONSUMING.md` + `docs/CROSS_COMPILE.md` §"Linking the SDL2 already in the image"; o script de empacotamento compila a combinação |
@@ -53,6 +53,40 @@ suíte vermelha por uma mudança correta. Ele agora deriva o valor esperado das 
 
 Artefato regerado: `dist/giochi-engine-0.5.3-source.tar.gz`, verificado compilando de dentro
 do arquivo extraído (bundled e `sdl2-system`); `aarch64` release fecha com glibc floor 2.35.
+
+**O primeiro `v0.5.3` publicado não era 0.5.3.** O run `47069127685` foi despachado a partir
+de `28508bd` (o commit do bump de dependências), cuja árvore ainda dizia `0.5.1`: o
+`include/giochi.h` do arquivo traz o exemplo `0.5.1` e o tarball não tem `docs/regras.md`.
+A tag, essa, aponta para `7bd65ae`. O release foi refeito **a partir da tag**, com
+`check-version.sh --tag` a bloquear antes do build; os assets passam a ser 0.5.3 e incluem o
+arquivo de código-fonte com `SHA256SUMS`. Uma tag `v0.5.3.1` é recusada pelo mesmo gate — a
+versão do workspace tem três componentes.
+
+## Cross-compile ARM64 — sysroot extraído, não multiarch
+
+`install-arm64-deps.sh` fazia `apt-get install libsdl2-*:arm64`, o que regista pacotes arm64
+no dpkg do runner. Medido, falha de duas maneiras: `E: Unable to correct problems, you have
+held broken packages` (job `47069509690`, 2026-12-03) e, numa imagem limpa,
+`/usr/bin/python3.12: Exec format error` — um `postinst` arm64 a correr num core x86_64. A
+closure dos `-dev` é insatisfazível por desenho: `libglib2.0-dev:arm64` depende de
+`libglib2.0-dev-bin:arm64`, que a Ubuntu só publica para o host.
+
+O script passou a **extrair**: resolve a closure de runtime com
+`apt-get install --print-uris`, descarrega os `.deb` arm64 (runtime + os quatro `-dev`) e
+extrai com `dpkg -x` para um sysroot; nenhum pacote arm64 entra no dpkg do host.
+`build-aarch64.sh` passou a emitir `-Wl,-rpath-link` para cada directoria do sysroot com
+`.so`, porque `-L` só encontra a biblioteca nomeada na linha de comando e o `ld` resolve os
+`DT_NEEDED` por `-rpath-link` — sem isso: `undefined reference to png_read_image@PNG16_0`.
+
+O mesmo sysroot serve o QEMU: inclui `libegl1`, `libgles2`, `libegl-mesa0`,
+`libgl1-mesa-dri` e `libgbm1`, e recria `/lib -> usr/lib` (merged-/usr vem dos `postinst`,
+não de um `.deb`). O job `link` exporta `CROSS_SYSROOT` da última linha do script e o
+`qemu-smoke.sh` usa-o como raiz do QEMU.
+
+Validado num `ubuntu:24.04` limpo, com os passos exactos dos jobs: 113 pacotes extraídos,
+`--workspace --all-targets` ligado (`aarch64 build OK`, glibc 2.35) e o smoke dos três
+binários passou — `giochi-demo` 30 frames no driver `dummy`, `giochi-racer` 30 frames no
+`offscreen`, e `gpu_info` a reportar `llvmpipe` (esperado sob QEMU).
 
 ## Issues #13, #18, #19 e #23 — estado
 

@@ -143,9 +143,16 @@ jobs:
           rustup target add aarch64-unknown-linux-gnu
 
       - name: Install ARM64 SDL2 libraries
-        # One script for both workflows: the multiarch recipe, pinned to the runner's
-        # own release so the amd64 and arm64 indexes cannot disagree.
-        run: sudo ./scripts/install-arm64-deps.sh
+        # One script for both workflows: it resolves the arm64 runtime closure and
+        # extracts it into a sysroot instead of registering arm64 packages in the
+        # runner's dpkg, which cannot work (arm64 postinst on an x86_64 core). The
+        # script prints the sysroot on its last line; the build below reads
+        # `CROSS_SYSROOT` from the environment.
+        run: |
+          sysroot="$(sudo ./scripts/install-arm64-deps.sh | tail -1)"
+          test -n "$sysroot"
+          echo "CROSS_SYSROOT=$sysroot" >> "$GITHUB_ENV"
+          echo "captured sysroot: $sysroot"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -182,7 +189,10 @@ jobs:
 
   release:
     name: Publish GitHub release
-    needs: [build-x86_64, build-aarch64]
+    # `package-source` is part of the release: issue #23's consumable artifact is one of
+    # the assets, and without this dependency the job could start before the archive
+    # exists and fail at the "check both archives are present" step.
+    needs: [build-x86_64, build-aarch64, package-source]
     runs-on: ubuntu-latest
     steps:
       # The verification steps below run repository scripts, and this job starts from an

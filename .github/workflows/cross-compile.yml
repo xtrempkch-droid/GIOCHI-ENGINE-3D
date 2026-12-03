@@ -98,9 +98,16 @@ jobs:
           rustup target add aarch64-unknown-linux-gnu
 
       - name: Install ARM64 SDL2 libraries
-        # One script for both workflows: the multiarch recipe, pinned to the runner's
-        # own release so the amd64 and arm64 indexes cannot disagree.
-        run: sudo ./scripts/install-arm64-deps.sh
+        # One script for both workflows: it resolves the arm64 runtime closure and
+        # extracts it into a sysroot instead of registering arm64 packages in the
+        # runner's dpkg, which cannot work (arm64 postinst on an x86_64 core). The
+        # script prints the sysroot on its last line; the build below reads
+        # `CROSS_SYSROOT` from the environment.
+        run: |
+          sysroot="$(sudo ./scripts/install-arm64-deps.sh | tail -1)"
+          test -n "$sysroot"
+          echo "CROSS_SYSROOT=$sysroot" >> "$GITHUB_ENV"
+          echo "captured sysroot: $sysroot"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -111,16 +118,19 @@ jobs:
         run: ./scripts/build-aarch64.sh --workspace --all-targets
 
       - name: Install QEMU and the ARM64 GL/audio runtime
-        # `qemu-user-static` executes the aarch64 ELF; the Mesa packages are what the
-        # `offscreen` SDL driver loads through EGL. Without them `giochi-racer` starts
-        # and dies at `SDL_GL_CreateContext`, which is exactly the regression this gate
+        # `qemu-user-static` executes the aarch64 ELF. The Mesa libraries the
+        # `offscreen` SDL driver loads through EGL are already inside the extracted
+        # sysroot (`install-arm64-deps.sh` adds them for exactly this reason); putting
+        # them in `QEMU_LD_PREFIX` is what makes them visible. Without that the racer
+        # starts and dies at `SDL_GL_CreateContext`, which is the regression this gate
         # exists to catch.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            qemu-user-static libegl-mesa0:arm64 libgles2:arm64 libgl1-mesa-dri:arm64
+          sudo apt-get install -y --no-install-recommends qemu-user-static
 
       - name: QEMU AArch64 smoke test
         # The binaries the previous step produced, run with no display:
         # giochi-demo on the dummy driver, giochi-racer/gpu_info on offscreen.
+        # `qemu-smoke.sh` uses `CROSS_SYSROOT` as QEMU's guest root when
+        # `QEMU_SYSROOT` is unset.
         run: ./scripts/qemu-smoke.sh --frames 30
