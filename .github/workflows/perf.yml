@@ -164,6 +164,10 @@ jobs:
             --warm-up-time 0.5 --measurement-time 2 --sample-size 30
 
       - name: Compare against the base branch
+        # `perf-compare.py` reports but does not gate benchmarks below 100 ns: at that
+        # scale the percentage measures the clock, not the code. Measured 2026-12-13,
+        # `engine_overhead/frame_stats/read` 10.1 ns -> 29.5 ns failed the gate on a
+        # commit that only changed manifest metadata.
         run: |
           ./scripts/perf-compare.py \
             --baseline "$RUNNER_TEMP/main/target/criterion" \

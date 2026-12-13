@@ -66,6 +66,24 @@ O baseline passou a ser `github.event.before` — o SHA que o ramo apontava ante
 com o pai como recurso quando resolve para o próprio commit (um `workflow_dispatch` na
 `main`). Ver `docs/PERF_LOG.md` §"The CI gate compared the tree against itself".
 
+### Corrigido — o gate de performance media a resolução do relógio
+
+O baseline já estava correto (commit anterior), e o run `49105996019` falhou por outro
+motivo: `engine_overhead/frame_stats/read` de **10,1 ns para 29,5 ns** — "+191,8% de
+regressão" num commit que só mudou metadados de manifesto. Ler um relógio
+`CLOCK_MONOTONIC` custa dezenas de nanossegundos, portanto 10 ns e 29 ns são um tique e
+dois; o benchmark mede o harness, não o motor. O próprio `frame_stats()` copia um punhado
+de inteiros.
+
+`scripts/perf-compare.py` ganhou `--noise-floor` (padrão **100 ns**): benchmarks cujo
+baseline está abaixo disso são impressos com `~` e **não** bloqueiam. Continuam visíveis —
+um benchmark que desaparecesse do relatório seria pior — e o resumo diz quantos ficaram
+sem nota, para que um monte crescente deles seja sinal de que o benchmark precisa de mais
+trabalho por iteração, não de um limiar menor.
+
+Verificado com dados sintéticos: 10,1 → 29,5 ns passa; 554 µs → 900 µs falha; e
+`--noise-floor 0` restaura o comportamento anterior byte a byte.
+
 ### Adicionado — prontidão para publicar, e o que exige o dono
 
 `scripts/publish.sh` publica o workspace **na única ordem que funciona** e separa o que é

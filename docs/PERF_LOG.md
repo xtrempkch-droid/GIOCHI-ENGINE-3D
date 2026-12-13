@@ -92,6 +92,29 @@ dispatch on `main`). Consequence for reading this file: a failure that moves
 alone is machine noise — `step_empty - present_only` is the engine's own bookkeeping and
 is the number ADR-042 cares about.
 
+### Below 100 ns the gate was measuring the clock
+
+The next run (`49105996019`, 2026-12-13) had a correct baseline and still failed, on one
+benchmark:
+
+```text
+engine_overhead/frame_stats/read   10.1 ns -> 29.5 ns   +191.8%!
+```
+
+That commit changed `Cargo.toml` metadata only. `frame_stats/read` is
+`black_box(engine.frame_stats())` — a copy of a handful of integers — and reading
+`CLOCK_MONOTONIC` costs tens of nanoseconds on the same machine. 10 ns and 29 ns are one
+clock tick and two, which is why the same benchmark had reported 7.8 ns → 7.5 ns in the
+run before.
+
+`scripts/perf-compare.py` now takes `--noise-floor`, default **100 ns**. A benchmark whose
+baseline is below it is printed with `~` and is not gated; the summary names them and
+counts them. A pile of ungraded benchmarks means the benchmark needs more work per
+iteration, not that the threshold should shrink.
+
+What stays gated: everything at or above 100 ns, which is every benchmark in this file
+except `frame_stats/read`.
+
 ## Baseline (pre-Phase 16, x86_64)
 
 Date: 2026-11-08 | Build: release, profiling feature enabled | vsync: off

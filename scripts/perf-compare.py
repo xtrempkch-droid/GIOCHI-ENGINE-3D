@@ -20,6 +20,22 @@ the candidate than in the baseline, or if the two trees do not have the same ben
 Only the median is used: criterion's mean is dragged around by the occasional outlier
 that a shared machine produces, and p99 is not what a benchmark of a fixed workload is
 trying to report.
+
+# The noise floor
+
+A percentage threshold has no meaning below the resolution of the instrument. Measured on
+2026-12-13 (run 49105996019): `engine_overhead/frame_stats/read` went from 10.1 ns to
+29.5 ns, a "+191.8% regression" that failed the gate on a commit that changed only
+`Cargo.toml` metadata. Reading a `CLOCK_MONOTONIC` costs tens of nanoseconds, so 10 ns and
+29 ns are one clock tick and two — the benchmark measures the harness, not the engine.
+`frame_stats/read` copies a handful of integers (`black_box(engine.frame_stats())`), and
+criterion's own per-iteration overhead is of the same order.
+
+Benchmarks whose **baseline** median is below `--noise-floor` (default 100 ns) are
+printed with `~` and are **not** gated. They stay visible — a benchmark that silently
+vanished from the report would be worse than one that is not graded — and the summary
+states how many were skipped, so a growing pile of ungraded benchmarks is itself a signal
+that the benchmark needs a bigger unit of work, not a smaller threshold.
 """
 
 from __future__ import annotations
@@ -72,6 +88,14 @@ def main() -> int:
         help="percent slower than the baseline that counts as a regression (default 10)",
     )
     parser.add_argument(
+        "--noise-floor",
+        type=float,
+        default=100.0,
+        metavar="NANOSECONDS",
+        help="benchmarks whose baseline median is below this are reported but not "
+        "gated (default 100; see the module docstring for why)",
+    )
+    parser.add_argument(
         "--allow-missing",
         action="store_true",
         help="do not fail when a benchmark is present on only one side",
@@ -93,6 +117,7 @@ def main() -> int:
 
     regressions: list[tuple[str, float, float, float]] = []
     improvements: list[tuple[str, float, float, float]] = []
+    ungraded: list[tuple[str, float, float]] = []
     print(f"{'benchmark':<52} {'baseline':>10} {'candidate':>10} {'change':>9}")
     print("-" * 84)
     for name in sorted(set(baseline) & set(candidate)):
@@ -104,6 +129,14 @@ def main() -> int:
             print(f"{name:<52} {'-':>10} {format_duration(after):>10} {'n/a':>9}")
             continue
         change = (after - before) / before * 100.0
+        # Below the noise floor a percentage is measuring the clock, not the code.
+        if before < arguments.noise_floor:
+            ungraded.append((name, before, after))
+            print(
+                f"{name:<52} {format_duration(before):>10} "
+                f"{format_duration(after):>10} {change:>+8.1f}%~"
+            )
+            continue
         flag = " "
         if change > arguments.threshold:
             flag = "!"
@@ -125,6 +158,12 @@ def main() -> int:
         f"\nthreshold +/-{arguments.threshold:.1f}%: "
         f"{len(regressions)} regression(s), {len(improvements)} improvement(s)"
     )
+    if ungraded:
+        print(
+            f"{len(ungraded)} benchmark(s) below the {arguments.noise_floor:.0f} ns noise "
+            f"floor, reported but not gated (~): "
+            + ", ".join(name for name, _, _ in ungraded)
+        )
 
     status = 0
     if regressions:
