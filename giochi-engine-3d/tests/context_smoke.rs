@@ -64,6 +64,87 @@ fn a_context_can_be_created_and_reports_a_driver() {
     );
 }
 
+/// Issue #29: a caller that owns its own `sdl2::video::Window` — an app with its own
+/// `SDL_Renderer` painter — must be able to create the 3D context without going through
+/// `giochi_engine::Window`, which owns the window and cannot be handed one.
+#[test]
+fn a_context_can_be_created_from_a_caller_owned_sdl_window() {
+    let guard = common::platform_guard();
+    std::env::set_var("SDL_VIDEODRIVER", "offscreen");
+
+    let Ok(platform) = Platform::new() else {
+        eprintln!("skipped: no OpenGL ES driver available");
+        return;
+    };
+    if context::configure_attributes(&platform, GlesVersion::Gles2).is_err() {
+        eprintln!("skipped: no OpenGL ES driver available");
+        return;
+    }
+
+    // The whole point: the window is built here, by the "application", with SDL's own
+    // builder. `giochi_engine::Window` never exists.
+    let sdl_window = match platform
+        .video_subsystem()
+        .window("caller-owned", 320, 240)
+        .opengl()
+        .build()
+    {
+        Ok(window) => window,
+        Err(err) => {
+            eprintln!("skipped: no OpenGL ES driver available ({err})");
+            return;
+        }
+    };
+
+    let gl = context::create_from_sdl(&sdl_window).expect("the offscreen driver advertised GL");
+    assert!(!gl.adapter().is_empty());
+
+    // And it is a usable context, not just a struct: the renderer must build on it.
+    let render = RenderContext3D::new(gl);
+    let (width, height) = render.drawable_size();
+    assert!(width > 0 && height > 0, "the drawable has a size");
+
+    drop(guard);
+}
+
+/// The negative half of issue #29: a window created **without** `SDL_WINDOW_OPENGL` must
+/// fail with SDL's own message rather than succeed and crash later. This is the trap a
+/// caller hits when it forgets `.opengl()`, and the error is the only thing that says so.
+#[test]
+fn a_window_without_the_opengl_flag_is_refused_with_a_message() {
+    let guard = common::platform_guard();
+    std::env::set_var("SDL_VIDEODRIVER", "offscreen");
+
+    let Ok(platform) = Platform::new() else {
+        eprintln!("skipped: no SDL video driver available");
+        return;
+    };
+    let _ = context::configure_attributes(&platform, GlesVersion::Gles2);
+
+    // No `.opengl()` here: exactly what a caller that already has a window for its
+    // SDL_Renderer would pass by mistake.
+    let Ok(sdl_window) = platform
+        .video_subsystem()
+        .window("no-gl-flag", 64, 64)
+        .build()
+    else {
+        eprintln!("skipped: no SDL video driver available");
+        return;
+    };
+
+    let error = context::create_from_sdl(&sdl_window)
+        .expect_err("a window without SDL_WINDOW_OPENGL cannot carry a GL context");
+    // The message must name the operation, not be an empty box: it is the only clue the
+    // caller gets, and the fix is a one-word change in its own window builder.
+    let rendered = error.to_string();
+    assert!(
+        rendered.contains("GL") || rendered.contains("OpenGL"),
+        "the error must mention GL, got: {rendered}"
+    );
+
+    drop(guard);
+}
+
 #[test]
 fn clearing_a_frame_raises_no_gl_error() {
     let Some((_guard, _platform, window)) = headless_context() else {

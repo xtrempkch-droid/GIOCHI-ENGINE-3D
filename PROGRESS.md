@@ -62,6 +62,30 @@ A tag, essa, aponta para `7bd65ae`. O release foi refeito **a partir da tag**, c
 arquivo de código-fonte com `SHA256SUMS`. Uma tag `v0.5.3.1` é recusada pelo mesmo gate — a
 versão do workspace tem três componentes.
 
+## Issue #29 — `GlContext` a partir de uma janela SDL do chamador
+
+Medido: `giochi_engine::Window` **possui** a janela e `into_parts` é `pub(crate)`, portanto
+um app com o seu próprio `sdl2::video::Window` — o launcher — não tinha caminho para o
+`RenderContext3D`. O `sdl_window()` já era público, o que tornou o refactor curto.
+
+`create` e `create_with_presentation_mode` passam a delegar em
+`create_from_sdl` / `create_from_sdl_with_presentation_mode`, que recebem
+`&sdl2::video::Window`. Um só corpo, sem `Window` do motor no meio — os construtores
+antigos mantêm a assinatura e o comportamento.
+
+A janela precisa de `.opengl()`: os atributos `SDL_GL_*` são process-global e lidos quando
+a janela é criada. Sem o flag, o SDL recusa e a mensagem nomeia GL — o teste negativo
+verifica isso, porque um erro vazio mandaria o chamador procurar no sítio errado.
+
+**Não** se suporta um pintor 2D e um contexto GL na mesma janela: o `SDL_Renderer` e o GL
+disputam o backbuffer e em alguns drivers o 2D cai para software. O arranjo documentado é
+o da issue: 3D num FBO, `read_pixels`, e apresentar como textura no pintor.
+
+Verificado (headless, `SDL_VIDEODRIVER=offscreen`): 5 testes em `context_smoke`, incluindo
+os dois novos — janela do chamador → contexto → `RenderContext3D` com `drawable_size`
+válido, e janela sem `opengl()` → erro que menciona GL. O CI já corria este ficheiro com
+`offscreen`, portanto os testes novos entram sem alterar o workflow.
+
 ## Issue #19 — ABI 8 (skinning) e `pure-rust-codecs`
 
 Decidido pelo dono em 2026-12-13: ABI v8 com `joints[4]`/`weights[4]` explícitos, e a

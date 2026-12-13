@@ -6,6 +6,40 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.9.
+
+## [0.5.9] — 2026-12-13
+
+**ABI C 8**, sem símbolos novos: a adição é só de Rust. `giochi_engine_version()`
+responde `0x0005_0009`.
+
+### Adicionado — `GlContext` a partir de uma janela SDL do chamador (issue #29)
+
+Um app que já é dono do `sdl2::video::Window` — o launcher, com o seu próprio
+`SDL_Renderer` — não conseguia criar o contexto 3D: `giochi_engine::Window` possui a
+janela e `into_parts` é `pub(crate)`.
+
+```rust
+context::configure_attributes(&platform, GlesVersion::Gles2)?;   // antes da janela
+let window = platform.video_subsystem().window("c", 1280, 720).opengl().build()?;
+let gl = context::create_from_sdl(&window)?;                     // sem giochi_engine::Window
+```
+
+`create` e `create_with_presentation_mode` passam a delegar nos novos
+`create_from_sdl` / `create_from_sdl_with_presentation_mode`, que recebem
+`&sdl2::video::Window`. Nada muda para quem já usava o `Window` do motor: os
+construtores antigos continuam com a mesma assinatura.
+
+A janela tem de ter sido criada com `.opengl()`, porque os atributos `SDL_GL_*` são
+process-global e lidos na criação da janela; sem o flag o SDL recusa e a mensagem diz
+porquê. Um teste cobre as duas metades: a janela criada pelo chamador produz um
+contexto e um `RenderContext3D` usável, e uma janela sem o flag falha com mensagem que
+nomeia GL.
+
+Coexistir com um pintor 2D na **mesma** janela não é suportado e não passa a ser: o
+arranjo da issue #29 é desenhar o 3D num FBO, ler com `read_pixels` e apresentar como
+textura no pintor. O doc-comment diz isso onde o chamador o lê.
+
 Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.8.
 
 ## [0.5.8] — 2026-12-13

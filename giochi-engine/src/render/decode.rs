@@ -42,6 +42,12 @@ impl Rgba8 {
     }
 
     /// Builds from a decoded buffer, rejecting a size that does not match the pixels.
+    ///
+    /// Only the SDL2_image backend needs it: `image` hands over a `Vec` it sized itself.
+    #[cfg_attr(
+        not(feature = "sdl2-image"),
+        allow(dead_code, reason = "used by the sdl2-image backend only")
+    )]
     fn new(pixels: Vec<u8>, width: u32, height: u32) -> Result<Self, GiochiError> {
         let expected = width as usize * height as usize * 4;
         if pixels.len() != expected {

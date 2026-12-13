@@ -102,7 +102,61 @@ impl std::fmt::Debug for GlContext {
 /// created, so callers must use [`configure_attributes`] before
 /// `Window::new_opengl` and only then call this.
 pub fn create(window: &Window) -> Result3D<GlContext> {
-    create_with_optional_presentation(window, None)
+    create_from_sdl(window.sdl_window())
+}
+
+/// Creates the context from a `sdl2::video::Window` the caller already owns.
+///
+/// Issue #29: an application that created its own window — the launcher, which owns the
+/// window and hands it to its own `SDL_Renderer` painter — had no path to the 3D renderer
+/// at all. [`giochi_engine::Window`] *owns* its SDL window, so a caller outside this
+/// workspace could not get past it, and reimplementing the loader would have been a second
+/// copy of the instancing and extension rules.
+///
+/// The window must have been created with `SDL_WINDOW_OPENGL`, which means the `SDL_GL_*`
+/// attributes have to be set **before** it is created: use [`configure_attributes`] (or set
+/// the same values by hand) and then create the window. Asking SDL for a GL context on a
+/// window without that flag is what fails here, with SDL's own message.
+///
+/// # Sharing one window between a 2D painter and the 3D renderer
+///
+/// The two cannot both own the window's drawing surface: SDL's `SDL_Renderer` and a raw
+/// GL context on the same window fight over the backbuffer, and on some drivers the 2D
+/// renderer silently falls back to software. The supported arrangement is the one in
+/// issue #29: render 3D into a framebuffer with
+/// [`RenderContext3D::read_pixels`](crate::RenderContext3D::read_pixels) and present that
+/// as a texture through the 2D painter.
+///
+/// # Errors
+///
+/// [`Error3D::Context`] when SDL cannot create the GL context (the window lacks
+/// `SDL_WINDOW_OPENGL`, or the driver has no GLES 2.0), and when `GIOCHI_STRICT_GPU=1`
+/// is set and the renderer turned out to be software.
+///
+/// # Examples
+///
+/// ```no_run
+/// # fn demo() -> Result<(), Box<dyn std::error::Error>> {
+/// use giochi_engine::platform::Platform;
+/// use giochi_engine_3d::context::{self, GlesVersion};
+///
+/// let platform = Platform::new()?;
+/// // 1. The attributes are process-global and read when the window is created.
+/// context::configure_attributes(&platform, GlesVersion::Gles2)?;
+/// // 2. The caller's own window, with the flag SDL requires for a GL context.
+/// let window = platform
+///     .video_subsystem()
+///     .window("carousel", 1280, 720)
+///     .opengl()
+///     .build()?;
+/// // 3. The context, without a `giochi_engine::Window` in between.
+/// let gl = context::create_from_sdl(&window)?;
+/// # let _ = gl;
+/// # Ok(())
+/// # }
+/// ```
+pub fn create_from_sdl(window: &sdl2::video::Window) -> Result3D<GlContext> {
+    create_with_optional_presentation_from_sdl(window, None)
 }
 
 /// Creates the context and requests `mode` from the driver.
@@ -128,11 +182,25 @@ pub fn create_with_presentation_mode(
     window: &Window,
     mode: PresentationMode,
 ) -> Result3D<GlContext> {
-    create_with_optional_presentation(window, Some(mode))
+    create_with_optional_presentation_from_sdl(window.sdl_window(), Some(mode))
 }
 
-fn create_with_optional_presentation(
-    window: &Window,
+/// [`create_from_sdl`] with an explicit presentation mode. Issue #29.
+///
+/// # Errors
+///
+/// As [`create_from_sdl`], plus a driver that rejects the requested swap interval.
+pub fn create_from_sdl_with_presentation_mode(
+    window: &sdl2::video::Window,
+    mode: PresentationMode,
+) -> Result3D<GlContext> {
+    create_with_optional_presentation_from_sdl(window, Some(mode))
+}
+
+/// The one implementation. Takes `&sdl2::video::Window`, which is the only thing either
+/// constructor needs: the engine's [`Window`] was a wrapper that added nothing here.
+fn create_with_optional_presentation_from_sdl(
+    sdl_window: &sdl2::video::Window,
     mode: Option<PresentationMode>,
 ) -> Result3D<GlContext> {
     let requested = GlesVersion::from_env();
@@ -141,8 +209,7 @@ fn create_with_optional_presentation(
         log::info!("GIOCHI_GL_VERSION requested GLES 3.0; GLES 3.0 features are opt-in only");
     }
 
-    let sdl_gl = window
-        .sdl_window()
+    let sdl_gl = sdl_window
         .gl_create_context()
         .map_err(|err| Error3D::context(format!("SDL_GL_CreateContext failed: {err}")))?;
 
@@ -154,8 +221,7 @@ fn create_with_optional_presentation(
             PresentationMode::Vsync => 1,
             PresentationMode::Async => 0,
         };
-        window
-            .sdl_window()
+        sdl_window
             .subsystem()
             .gl_set_swap_interval(interval)
             .map_err(|error| {
@@ -169,7 +235,7 @@ fn create_with_optional_presentation(
     // which `sdl_gl` keeps alive. glow only stores the function pointers and calls
     // them while this context is current, which it is until `sdl_gl` is dropped.
     let glow = unsafe {
-        let video = window.sdl_window().subsystem();
+        let video = sdl_window.subsystem();
         glow::Context::from_loader_function(|symbol| {
             video.gl_get_proc_address(symbol) as *const c_void
         })
@@ -217,7 +283,7 @@ fn create_with_optional_presentation(
     // Loaded here rather than lazily because the SDL window is the only thing that can
     // resolve a GL symbol, and this is the last point where it is still in scope.
     context.instancing = {
-        let video = window.sdl_window().subsystem();
+        let video = sdl_window.subsystem();
         super::instancing::InstancingBackend::detect(&context, |symbol| {
             video.gl_get_proc_address(symbol) as *const c_void
         })

@@ -47,6 +47,32 @@ the scene returns `SceneTransition::Quit`.
 
 ---
 
+## Creating the 3D context from a window you already own (issue #29)
+
+If your application owns its own `sdl2::video::Window` — because it already has an
+`SDL_Renderer` painter — use `create_from_sdl` instead of `create`, which takes the
+engine's `Window` and therefore cannot be handed one:
+
+```rust
+use giochi_engine::platform::Platform;
+use giochi_engine_3d::context::{self, GlesVersion};
+
+let platform = Platform::new()?;
+// The SDL_GL_* attributes are process-global and are read when the window is created.
+context::configure_attributes(&platform, GlesVersion::Gles2)?;
+let window = platform
+    .video_subsystem()
+    .window("carousel", 1280, 720)
+    .opengl()          // required: without it SDL refuses to create a GL context
+    .build()?;
+let gl = context::create_from_sdl(&window)?;
+```
+
+A 2D painter and a GL context cannot share one window's drawing surface: SDL's
+`SDL_Renderer` and raw GL fight over the backbuffer, and on some drivers the 2D renderer
+falls back to software. Render 3D into a framebuffer, read it with `read_pixels`, and
+present it through the painter as a texture.
+
 ## 2. Configuration
 
 ```rust
