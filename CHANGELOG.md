@@ -6,6 +6,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.6.
+
+## [0.5.6] — 2026-12-13
+
+A primeira versão preparada para o crates.io, e a que inclui a correção da issue #26. A ABI C continua **7** e nenhuma assinatura pública mudou; `giochi_engine_version()` passa a responder `0x0005_0006`.
+
+A 0.5.5 foi uma release de binários; esta sobe o número porque o conteúdo do crate tem de bater com a tag — publicar 0.5.5 a partir de um commit diferente do `v0.5.5` seria a divergência tag↔árvore que o `check-version.sh --tag` existe para impedir.
+
 ### Corrigido — o aviso de rotação do painel mandava procurar um defeito que não existia
 
 `Platform::new` avisava sempre que um painel declarava rotação em `fbcon` e o driver era
