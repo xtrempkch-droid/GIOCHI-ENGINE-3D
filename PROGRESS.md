@@ -62,6 +62,29 @@ A tag, essa, aponta para `7bd65ae`. O release foi refeito **a partir da tag**, c
 arquivo de código-fonte com `SHA256SUMS`. Uma tag `v0.5.3.1` é recusada pelo mesmo gate — a
 versão do workspace tem três componentes.
 
+## Issue #26 — o aviso de rotação do painel era falso
+
+Medido no x55 com a imagem `GIOCHI-SYSTEM 1263fc6` (2026-12-13). O `libSDL2` dessa imagem
+traz `0001-kmsdrm-rotacao-do-painel.patch` (`b4f2244`) e apresenta o quadro girado:
+
+```text
+INFO: KMSDRM: painel 'Left Side Up' -> apresentar girado 270 graus
+INFO: KMSDRM: apresentando em 1280x720 (o painel e' 720x1280)
+```
+
+A engine desenhar direita é o comportamento **correto**, mas `Platform::new` avisava
+`the picture will be turned` só porque `fbcon=rotate:3` existe no kernel — um alarme a
+apontar para um defeito que já não existe, herdado pelos quatro jogos do `GIOCHI-GAMES`.
+
+Correção: `RotationReport::decide(rotação, modo_entregue)` compara o ângulo declarado com o
+modo que o toolkit efetivamente entregou — paisagem significa que ele girou, retrato
+significa que ninguém girou, e um modo ilegível não autoriza nenhuma das duas afirmações.
+`Platform::new` passa a emitir `info` no primeiro caso, `warn` só no segundo.
+
+Verificado: 6 testes novos em `platform::rotation` (incluindo o caso medido
+`QuarterTurnCcw` + `1280x720` → `HandledByToolkit` e o modo quadrado), 75 suites de teste,
+clippy `-D warnings`, fmt, `c_shape` (R1: `RotationReport` é `#[repr(C)]`) e o gate de MSRV.
+
 ## MSRV — o gate que faltava reprovou o próprio `main`
 
 O PR #25 do dependabot (`egui` 0.33.3 → 0.38.0) ficou vermelho com 33 erros de

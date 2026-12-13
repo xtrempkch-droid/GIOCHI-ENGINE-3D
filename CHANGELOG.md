@@ -6,6 +6,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Corrigido — o aviso de rotação do painel mandava procurar um defeito que não existia
+
+`Platform::new` avisava sempre que um painel declarava rotação em `fbcon` e o driver era
+KMSDRM. Desde a imagem de 2026-12-05 o `libSDL2` do `GIOCHI-SYSTEM` lê a propriedade DRM
+`panel orientation` e apresenta o quadro já girado (`0001-kmsdrm-rotacao-do-painel.patch`,
+`b4f2244`), portanto a engine desenhar direita é o comportamento correto — e o aviso era
+falso (issue #26, medido no x55 com a imagem `1263fc6`).
+
+O facto que distingue as duas imagens é o **modo entregue**, não o ângulo: paisagem
+significa que o toolkit girou, retrato significa que ninguém girou.
+`RotationReport::decide` (em `platform::rotation`) faz essa decisão a partir dos dois dados,
+e `Platform::new` passa a:
+
+- `info` quando o toolkit girou, nomeando o modo entregue (`1280x720`);
+- `warn` apenas quando o modo entregue continua retrato;
+- `info` quando o modo não pode ser lido, sem afirmar nenhum dos dois — um aviso que manda
+  alguém à procura de um defeito tem de vir de uma medição.
+
+Os comentários do módulo `rotation.rs` e a §9 de `docs/KMSDRM.md` diziam que aplicar a
+rotação era trabalho de quem apresenta; passaram a dizer que é o SDL2 que a faz nas imagens
+com o patch, e que o módulo serve para diagnóstico (e é o que distingue as duas imagens).
+
+
 ### Corrigido — três MSRV declarados eram falsos, e o PR vermelho do `egui`
 
 O PR #25 do dependabot (`egui` 0.33.3 → 0.38.0) ficou vermelho, e a causa não é ruído:

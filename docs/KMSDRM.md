@@ -460,13 +460,31 @@ $ cat /proc/cmdline
 KMS/GBM app that draws an upright image into the 720×1280 buffer therefore appears
 **rotated on the physical screen**, because the panel is mounted turned.
 
+> **Amendment 2026-12-13 — the image of 2026-12-05 turns the picture in SDL2.** The
+> `GIOCHI-SYSTEM` image carries `buildroot-external/patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch`
+> (commit `b4f2244`), which reads the DRM connector's `panel orientation` property and
+> presents the frame rotated inside `SwapWindow`. Measured on the x55 with image `1263fc6`:
+>
+> ```text
+> INFO: KMSDRM: painel 'Left Side Up' -> apresentar girado 270 graus
+> INFO: KMSDRM: apresentando em 1280x720 (o painel e' 720x1280)
+> ```
+>
+> On that image the engine drawing upright is **correct**, and the console is no longer
+> sideways. The two options below therefore apply only to an image **without** the patch;
+> keeping this section is how the two are told apart. `panel_rotation()` is now diagnostic
+> rather than a to-do: `RotationReport::decide` compares the declared angle with the mode the
+> toolkit actually delivered, and `Platform::new` logs `info` when the toolkit rotated and
+> `warn` only when the delivered mode is still portrait — the unconditional warning was
+> issue #26, an alarm pointing at a defect that no longer existed.
+
 The launcher solves this by rotating its own drawing and taking the angle from the system
 rather than from a device name (`GIOCHI-APP/app/launcher-star-dust/crates/ui-sdl/src/draw.rs`:
 "a app que carrega *o X55 precisa de anti-horário* fica errado na primeira revisão de
 hardware"). Any GIOCHI app on this unit has to do the same.
 
-**What this engine does today: it reads the angle and logs it; it does not turn the
-picture yet.** `giochi_engine::platform::panel_rotation()` (and its pure helper
+**What this engine did before the 2026-12-05 image: it read the angle and logged it, and
+did not turn the picture.** `giochi_engine::platform::panel_rotation()` (and its pure helper
 `PanelRotation::from_fbcon`) reads `/sys/class/graphics/fbcon/rotate` and returns the rotation
 an application must apply, with the x55 mapping fixed by test (`3` →
 `QuarterTurnCcw`, measured against the launcher's "precisa de anti-horário" note). `Platform::new`
@@ -476,12 +494,15 @@ x55 is 90° off. The engine's 3D path does handle the *aspect* correctly — `72
 a tall, narrow view and the 3D HUD lays itself out in the portrait corners — so the picture is
 internally consistent; it is the whole picture that is turned.
 
-The remaining half belongs in the presentation pass, and is phase 45/46 work: either
+The remaining half belonged in the presentation pass — phase 45/46 work, now done by the
+patched SDL2 on the images that carry it. For an image without it, the two candidates are
+still: either
 
 1. let `RenderContext3D` render into a rotated target and blit it turned (one extra pass,
    the infrastructure already exists in `render3d::upscale`), or
 2. if the primary plane advertises `rotation`, set it — hardware rotation costs nothing,
    but not every DSI panel supports it, which is why option 1 has to exist too.
 
-Until then, a game run directly on the x55 by KMSDRM is playable and fast but sideways.
-Everything else measured fine — see `PROGRESS.md` §"Salto C", the second-SoC table.
+On an image without the SDL2 patch, a game run directly on the x55 by KMSDRM is playable
+and fast but sideways; on the 2026-12-05 image and later it is upright. Everything else
+measured fine — see `PROGRESS.md` §"Salto C", the second-SoC table.

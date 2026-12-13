@@ -3,21 +3,41 @@
 //! Some handhelds have a **portrait** panel that the user reads landscape — the Powkiddy
 //! x55 is the measured case (720×1280 DSI panel, `fbcon=rotate:3`). The kernel option turns
 //! the *console text*, not an application's output, so a KMS/GBM app that draws an upright
-//! image into the 720×1280 buffer appears rotated on the physical screen.
+//! image into a 720×1280 buffer appears rotated on the physical screen unless something
+//! turns the present.
 //!
-//! `docs/KMSDRM.md` §9 is the measurement and the two candidate fixes. This module is the
-//! first half of both: **read the angle from the system instead of from a device name**,
-//! exactly as the GIOCHI-OS launcher does. Applying it belongs to whoever owns the final
-//! present — the 3D renderer's upscale pass, or the primary plane's `rotation` property —
-//! and is phase 45/46 work, deliberately not guessed here.
+//! # Who turns the picture: not this module, since the image of 2026-12-05
+//!
+//! `libSDL2` itself turns it. The `GIOCHI-SYSTEM` image carries
+//! `buildroot-external/patches/sdl2/0001-kmsdrm-rotacao-do-painel.patch` (commit `b4f2244`),
+//! which reads the DRM connector's `panel orientation` property and presents the frame
+//! rotated inside `SwapWindow`. On that image an application that draws upright is
+//! **correct**, and the delivered mode is landscape (1280×720 on a 720×1280 panel).
+//!
+//! So the module is **diagnostic**, not a transformation to apply:
+//!
+//! * [`panel_rotation`] says what the panel declares — it is how a patched image is
+//!   distinguished from an unpatched one;
+//! * [`RotationReport::decide`] turns that plus the **delivered mode** into the one of two
+//!   facts worth logging, because the delivered mode is what tells them apart: portrait
+//!   means nobody turned the present, landscape means the toolkit did.
+//!
+//! An earlier version of `platform/sdl.rs` warned unconditionally, which on a patched image
+//! printed `the picture will be turned` while the picture was upright — an alarm pointing
+//! at a defect that does not exist (issue #26, measured on the x55 on 2026-12-13).
+//!
+//! [`apply_to_size`](PanelRotation::apply_to_size) stays for a consumer that does have to
+//! rotate its own output — an image without the SDL2 patch, or a renderer that presents
+//! through KMS directly instead of through `SwapWindow`.
 //!
 //! ```no_run
 //! use giochi_engine::platform::{panel_rotation, PanelRotation};
 //!
 //! let rotation = panel_rotation();
 //! if rotation != PanelRotation::None {
+//!     // Only for a presenter that does *not* already rotate: the delivered mode says.
 //!     let (width, height) = rotation.apply_to_size((1280, 720));
-//!     // draw into a `width`x`height` target, then present it turned by `rotation`
+//!     let _ = (width, height);
 //! }
 //! ```
 
@@ -105,6 +125,53 @@ impl fmt::Display for PanelRotation {
             Self::QuarterTurnCcw => "90° counter-clockwise",
         };
         f.write_str(text)
+    }
+}
+
+/// What the engine should say at startup about a panel that declares a rotation.
+///
+/// The decision uses two facts, and the second is what makes it honest: the angle alone
+/// says a rotation exists, but only the **delivered mode** says whether anybody acted on
+/// it. Measured on the x55 (2026-12-13) on an image with the SDL2 KMSDRM rotation patch:
+/// the panel reports `fbcon=rotate:3` *and* the toolkit delivers `1280x720`, so the engine
+/// drawing upright is correct.
+///
+/// # C ABI
+///
+/// Not exposed. It shares `PanelRotation`'s `#[repr(C)]` so the R1 rule in
+/// `tests/c_shape.rs` holds without an exception entry — a diagnostic enum is still a
+/// public type, and keeping it C-shaped is cheaper than justifying an exception.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotationReport {
+    /// The panel declares no rotation: nothing to say.
+    None,
+    /// The panel declares a rotation and the delivered mode is landscape, so the toolkit
+    /// turned the present. The engine drawing upright is the correct behaviour.
+    HandledByToolkit,
+    /// The panel declares a rotation and the delivered mode is still portrait: nothing
+    /// turned the present, so the picture will appear turned.
+    Turned,
+    /// A rotation is declared and the delivered mode could not be read, so neither claim
+    /// can be made. Kept separate from [`Self::Turned`] deliberately: a warning that sends
+    /// someone hunting for a defect must be based on a measurement, which is the whole
+    /// point of issue #26.
+    Unknown,
+}
+
+impl RotationReport {
+    /// Decides from the declared rotation and the size of the mode the toolkit delivered.
+    ///
+    /// `delivered_mode` is `None` when the display mode could not be queried.
+    pub fn decide(rotation: PanelRotation, delivered_mode: Option<(u32, u32)>) -> Self {
+        if rotation.is_identity() {
+            return Self::None;
+        }
+        match delivered_mode {
+            Some((width, height)) if width > height => Self::HandledByToolkit,
+            Some(_) => Self::Turned,
+            None => Self::Unknown,
+        }
     }
 }
 
@@ -243,6 +310,51 @@ mod tests {
         assert_eq!(panel_rotation_from_path(&path), PanelRotation::None);
         assert_eq!(fbcon_rotate_value_from_path(&path), None);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_rotated_panel_with_a_landscape_mode_was_handled_by_the_toolkit() {
+        // The measured x55 case on the 2026-12-05 image: panel 720x1280, mode 1280x720.
+        assert_eq!(
+            RotationReport::decide(PanelRotation::QuarterTurnCcw, Some((1280, 720))),
+            RotationReport::HandledByToolkit
+        );
+    }
+
+    #[test]
+    fn a_rotated_panel_with_a_portrait_mode_will_be_turned() {
+        assert_eq!(
+            RotationReport::decide(PanelRotation::QuarterTurnCcw, Some((720, 1280))),
+            RotationReport::Turned
+        );
+    }
+
+    #[test]
+    fn an_unknown_mode_claims_neither() {
+        // Issue #26: a warning that sends someone hunting for a defect must come from a
+        // measurement. Without the mode there is no measurement.
+        assert_eq!(
+            RotationReport::decide(PanelRotation::HalfTurn, None),
+            RotationReport::Unknown
+        );
+    }
+
+    #[test]
+    fn an_unrotated_panel_reports_nothing_whatever_the_mode() {
+        for mode in [None, Some((1280, 720)), Some((720, 1280))] {
+            assert_eq!(
+                RotationReport::decide(PanelRotation::None, mode),
+                RotationReport::None
+            );
+        }
+    }
+
+    #[test]
+    fn a_square_mode_is_not_treated_as_landscape() {
+        assert_eq!(
+            RotationReport::decide(PanelRotation::QuarterTurnCw, Some((640, 640))),
+            RotationReport::Turned
+        );
     }
 
     #[test]

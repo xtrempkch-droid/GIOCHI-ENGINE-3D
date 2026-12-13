@@ -26,6 +26,7 @@ use std::rc::Rc;
 use sdl2::event::Event;
 
 use crate::error::GiochiError;
+use crate::platform::rotation::{fbcon_rotate_value, panel_rotation, RotationReport};
 use crate::platform::window::{Window, WindowConfig};
 
 /// Environment variable used to select the SDL2 video driver.
@@ -225,15 +226,46 @@ impl Platform {
         log::info!("video driver: {}", video.current_video_driver());
 
         // A portrait panel the user reads landscape (the x55) reports its angle in sysfs.
-        // Saying so once at startup is the difference between "the game is sideways" and a
-        // diagnosis: the renderer does not apply the rotation yet (docs/KMSDRM.md §9).
-        let rotation = crate::platform::rotation::panel_rotation();
+        // The angle alone is not a defect: since the image of 2026-12-05 the SDL2 in the
+        // GIOCHI-SYSTEM carries a KMSDRM patch that reads the connector's `panel
+        // orientation` and turns the present itself. The fact that tells the two worlds
+        // apart is the **delivered mode** — landscape means the toolkit rotated, portrait
+        // means nobody did. Warning unconditionally printed `the picture will be turned`
+        // over an upright picture (issue #26, measured on the x55 on 2026-12-13).
+        let rotation = panel_rotation();
         if !rotation.is_identity() && video.current_video_driver().eq_ignore_ascii_case("KMSDRM") {
-            log::warn!(
-                "the panel reports rotation {rotation} (fbcon={:?}); the engine draws upright, \
-                 so the picture will be turned. See docs/KMSDRM.md §9.",
-                crate::platform::rotation::fbcon_rotate_value()
-            );
+            // SDL reports the mode as `i32`; a negative dimension would be a broken
+            // driver, and `expect` on it would turn a diagnostic into a crash.
+            let delivered = video
+                .desktop_display_mode(0)
+                .ok()
+                .and_then(|mode| Some((u32::try_from(mode.w).ok()?, u32::try_from(mode.h).ok()?)));
+            match RotationReport::decide(rotation, delivered) {
+                RotationReport::HandledByToolkit => {
+                    let (width, height) = delivered.unwrap_or_default();
+                    log::info!(
+                        "the panel reports rotation {rotation}; the toolkit rotated the present \
+                         and delivers a {width}x{height} mode, so the engine draws upright"
+                    );
+                }
+                RotationReport::Turned => {
+                    log::warn!(
+                        "the panel reports rotation {rotation} (fbcon={:?}) and the delivered \
+                         mode is still portrait: nobody rotated the present, so the picture \
+                         will be turned. See docs/KMSDRM.md §9.",
+                        fbcon_rotate_value()
+                    );
+                }
+                RotationReport::Unknown => {
+                    log::info!(
+                        "the panel reports rotation {rotation} (fbcon={:?}) but the delivered \
+                         display mode could not be read, so whether the picture is turned is \
+                         unknown. See docs/KMSDRM.md §9.",
+                        fbcon_rotate_value()
+                    );
+                }
+                RotationReport::None => {}
+            }
         }
 
         Ok(Platform {
