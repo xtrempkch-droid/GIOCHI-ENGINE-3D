@@ -9,10 +9,12 @@ name: Performance
 #   authoritative gate: it cannot flake, and it fails on exactly the changes that make
 #   the engine slower per frame.
 #
-# * `benchmarks` runs criterion and compares the medians against `main` **built and
-#   benchmarked in the same job on the same runner**, so the machine cancels out. That
-#   is the only way a 10% threshold is meaningful; comparing against numbers recorded
-#   on a different machine is how benchmark CI gets a reputation for lying.
+# * `benchmarks` runs criterion and compares the medians against the **parent of the
+#   push**, built and benchmarked in the same job on the same runner, so the machine
+#   cancels out. That is the only way a 10% threshold is meaningful; comparing against
+#   numbers recorded on a different machine is how benchmark CI gets a reputation for
+#   lying. The baseline is `github.event.before` on a push, because `origin/main` has
+#   already been updated to the commit being measured by the time this job runs.
 #
 # The 3D benches are compiled here but not timed: they need an OpenGL context, and a
 # GitHub runner has no dependable one. Their numbers live in `docs/PERF_LOG.md`, which
@@ -116,10 +118,30 @@ jobs:
         run: cp -r target/criterion "$RUNNER_TEMP/candidate"
 
       - name: Check out the base branch
-        # A second checkout of the same commit on a push to `main`, which compares the
-        # branch against itself and passes; on a pull request it is the merge target.
+        # On a pull request the base is the merge target. On a push to `main`,
+        # `origin/main` is *already this commit* — the checkout above fetched the pushed
+        # ref — so using it compares the tree against itself and the gate can fail on
+        # measurement noise alone. Measured on run 49102999627 (2026-12-13): the worktree
+        # was `detached HEAD 85631b3`, the same commit as the candidate, and the empty-
+        # frame benches "regressed" +10.3% against it.
+        #
+        # `github.event.before` is the SHA the branch pointed at *before* this push,
+        # which is the only baseline that means "main as it was". A brand-new branch
+        # reports all-zeros, and that falls back to the merge target.
         run: |
-          git worktree add --detach "$RUNNER_TEMP/main" "origin/${{ github.base_ref || 'main' }}"
+          set -euo pipefail
+          base="${{ github.event.before }}"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            base="origin/${{ github.base_ref || 'main' }}"
+          fi
+          # One more case where the baseline is this very commit: a manual dispatch on
+          # `main`, whose `origin/main` is the checked-out tip. Its parent is the state
+          # that preceded it, which is the question the gate asks.
+          if [[ "$(git rev-parse "$base^{commit}")" == "$(git rev-parse HEAD)" ]]; then
+            echo "baseline '$base' is this commit; using its parent instead"
+            base="HEAD~1"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/main" "$base"
           git -C "$RUNNER_TEMP/main" log -1 --oneline
 
       - name: Prepare the base branch's cargo dirs

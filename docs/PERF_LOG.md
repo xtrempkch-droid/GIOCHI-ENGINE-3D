@@ -67,6 +67,31 @@ profiler_demo: sprites=1000 frames=600 wall=0.930s fps=645.5 \
     render2d_avg=0.128ms draw_calls=1000
 ```
 
+### The CI gate compared the tree against itself
+
+Measured on run `49102999627` (2026-12-13). The `benchmarks` job checks `main` out a
+second time for the baseline with `origin/main`, but on a **push to `main` the checkout
+has already fetched the pushed ref**, so `origin/main` *is* the commit being measured:
+
+```text
+Preparing worktree (detached HEAD 85631b3)
+HEAD is now at 85631b3 fix(registry): ...
+```
+
+The gate then reported three "regressions" of +10.0 to +10.3 % in
+`engine_overhead/{present_only,step}/empty` — the same source, on the same runner, twice.
+That is not a code change; it is the run-to-run variance of these benchmarks, and it is
+larger than the 10 % threshold the gate uses. `present_only/empty` is dominated by the
+software present path (~141 us for an empty frame), which depends on the runner's CPU
+state, not on the engine's bookkeeping.
+
+The baseline is now `github.event.before`, the SHA the branch pointed at before the push,
+with the parent as the fallback when that resolves to the current commit (a manual
+dispatch on `main`). Consequence for reading this file: a failure that moves
+`present_only/empty` and `step/empty` by the *same* factor while leaving their ratio
+alone is machine noise — `step_empty - present_only` is the engine's own bookkeeping and
+is the number ADR-042 cares about.
+
 ## Baseline (pre-Phase 16, x86_64)
 
 Date: 2026-11-08 | Build: release, profiling feature enabled | vsync: off

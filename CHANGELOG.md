@@ -46,6 +46,26 @@ error[E0616]: field `face` of struct `PreParsedSubtables` is private
 — porque o `ab_glyph` depende de um campo que deixou de ser público. O 0.25.1 fica até o
 `ab_glyph` publicar uma versão compatível; é a única entrada yanked que resta no lockfile.
 
+### Corrigido — o gate de performance comparava a árvore consigo mesma
+
+O job `benchmarks` faz um segundo checkout para o baseline com `origin/main`. Num push
+para `main` o checkout já tem o ref empurrado, portanto `origin/main` **é** o commit que
+está a ser medido:
+
+```text
+Preparing worktree (detached HEAD 85631b3)
+```
+
+O gate reportou então três "regressões" de +10,0 a +10,3 % em
+`engine_overhead/{present_only,step}/empty` — o mesmo código, no mesmo runner, duas vezes
+(run `49102999627`, 2026-12-13). É a variância entre execuções, e é maior que o limiar de
+10 %: uma moldura vazia custa ~141 us, dominada pelo caminho de `present` por software,
+que depende do estado da CPU do runner e não do motor.
+
+O baseline passou a ser `github.event.before` — o SHA que o ramo apontava antes do push —
+com o pai como recurso quando resolve para o próprio commit (um `workflow_dispatch` na
+`main`). Ver `docs/PERF_LOG.md` §"The CI gate compared the tree against itself".
+
 ## [0.5.4] — 2026-12-03
 
 Correção de release: a `v0.5.3` publicada estava correta, mas duas coisas impediam a
