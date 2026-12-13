@@ -111,9 +111,24 @@ tag_matches() {
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1 || return 1
     [[ "$(git rev-list -n1 "$tag")" == "$(git rev-parse HEAD)" ]]
 }
-has_token() {
+# A token has to be *usable*, which is not the same as the file existing. Cargo parses
+# `credentials.toml` as TOML; a file holding the bare token (what pasting it into a file by
+# hand produces) parses as nothing and cargo fails later with a message about the
+# registry rather than about the file. Measured 2026-12-13: `credentials.toml` with a
+# single bare-token line and no `=`.
+token_file() {
     local home="${CARGO_HOME:-$HOME/.cargo}"
-    [[ -f "$home/credentials.toml" ]] || [[ -f "$home/credentials" ]]
+    for candidate in "$home/credentials.toml" "$home/credentials"; do
+        [[ -f "$candidate" ]] && { printf '%s' "$candidate"; return 0; }
+    done
+    return 1
+}
+
+has_token() {
+    local file
+    file="$(token_file)" || return 1
+    # `token = "..."`, either under `[registry]` or a named `[registries.<name>]`.
+    grep -qE '^[[:space:]]*token[[:space:]]*=' "$file"
 }
 version_not_published() {
     local code
@@ -127,6 +142,20 @@ version_not_published() {
 if [[ "$mode" == "publish" ]]; then
     log "preconditions"
     if ! has_token; then
+        # Two different problems, two different messages: a missing file, and a file that
+        # exists but is not TOML (the common way to get this wrong).
+        if file="$(token_file)"; then
+            cat >&2 <<EOF
+error: $file exists but carries no \`token = "..."\` assignment. Nothing was published.
+
+  Cargo parses that file as TOML, so a bare token pasted into it is not read at all.
+  Fix it by running \`cargo login\` and pasting the token when prompted — it writes the
+  correct structure. Do not paste the token into an editor and save it as
+  \`credentials.toml\`: that is how the file ends up unreadable and the failure looks
+  like a registry problem instead of a file problem.
+EOF
+            exit 1
+        fi
         cat >&2 <<'EOF'
 error: no crates.io token. Nothing was published.
 
