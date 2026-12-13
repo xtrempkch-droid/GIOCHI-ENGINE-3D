@@ -652,6 +652,45 @@ impl RenderContext3D {
         Ok(self.meshes.insert(mesh))
     }
 
+    /// Uploads several materials as **one** mesh, keeping the material boundaries.
+    ///
+    /// Normal repair runs per part, before the merge: a part's triangle strip only
+    /// describes its own vertices, and repairing after the concatenation would let one
+    /// part's winding decide another's normals.
+    ///
+    /// # Errors
+    ///
+    /// As [`Mesh::from_parts`]: empty parts, an index out of range for its own part, or a
+    /// merged buffer that does not fit a `u32` index.
+    pub fn create_mesh_parts(
+        &mut self,
+        parts: &[crate::mesh::MeshPart<'_>],
+    ) -> Result3D<MeshHandle> {
+        let repaired: Vec<(Vec<Vertex>, Vec<u32>)> = parts
+            .iter()
+            .map(|part| {
+                if crate::mesh::needs_normal_repair(part.vertices) {
+                    let mut vertices = part.vertices.to_vec();
+                    crate::mesh::prepare_normals(&mut vertices, part.indices);
+                    (vertices, part.indices.to_vec())
+                } else {
+                    (part.vertices.to_vec(), part.indices.to_vec())
+                }
+            })
+            .collect();
+        let merged: Vec<crate::mesh::MeshPart<'_>> = repaired
+            .iter()
+            .zip(parts)
+            .map(|((vertices, indices), part)| crate::mesh::MeshPart {
+                vertices,
+                indices,
+                material_index: part.material_index,
+            })
+            .collect();
+        let mesh = Mesh::from_parts(self.gl.glow(), &merged)?;
+        Ok(self.meshes.insert(mesh))
+    }
+
     /// Uploads one of the procedural primitives.
     ///
     /// The example uses this rather than a committed `.obj`; see
@@ -746,6 +785,88 @@ impl RenderContext3D {
         Ok(crate::mesh::ObjLoaded {
             primitives: uploaded,
         })
+    }
+
+    /// Loads a glTF and uploads it as **one** mesh with one submesh per primitive.
+    ///
+    /// [`Self::load_gltf_meshes`] keeps one mesh per primitive, which is right when the
+    /// caller wants to move the parts independently. This is the other shape: one upload,
+    /// one bounding sphere, one handle — the object draws as a whole and the material
+    /// boundaries are [`SubMesh`](crate::mesh::SubMesh) slices.
+    ///
+    /// # Errors
+    ///
+    /// [`Error3D::Asset`] when the file cannot be parsed, or [`Error3D::GlObject`] when
+    /// the mesh cannot be uploaded.
+    pub fn load_gltf_merged(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result3D<crate::mesh::MergedLoaded<crate::mesh::GltfMaterial>> {
+        let model = crate::mesh::load_gltf(path)?;
+        let parts: Vec<crate::mesh::MeshPart<'_>> = model
+            .primitives
+            .iter()
+            .enumerate()
+            .map(|(index, primitive)| crate::mesh::MeshPart {
+                vertices: &primitive.vertices,
+                indices: &primitive.indices,
+                material_index: index as u32,
+            })
+            .collect();
+        let handle = self.create_mesh_parts(&parts)?;
+        let materials = model
+            .primitives
+            .iter()
+            .map(|primitive| primitive.material.clone())
+            .collect();
+        Ok(crate::mesh::MergedLoaded {
+            mesh: handle,
+            materials,
+        })
+    }
+
+    /// Loads an OBJ and uploads it as **one** mesh with one submesh per `usemtl` group.
+    ///
+    /// The counterpart of [`Self::load_gltf_merged`] for OBJ. [`Self::load_obj_meshes`]
+    /// stays the per-group version.
+    ///
+    /// # Errors
+    ///
+    /// [`Error3D::Asset`] when the file cannot be parsed, or [`Error3D::GlObject`] when
+    /// the mesh cannot be uploaded.
+    pub fn load_obj_merged(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result3D<crate::mesh::MergedLoaded<crate::mesh::ObjMaterial>> {
+        let primitives = crate::mesh::load_obj_primitives(path)?;
+        let parts: Vec<crate::mesh::MeshPart<'_>> = primitives
+            .iter()
+            .enumerate()
+            .map(|(index, primitive)| crate::mesh::MeshPart {
+                vertices: &primitive.vertices,
+                indices: &primitive.indices,
+                material_index: index as u32,
+            })
+            .collect();
+        let handle = self.create_mesh_parts(&parts)?;
+        let materials = primitives
+            .iter()
+            .map(|primitive| primitive.material.clone())
+            .collect();
+        Ok(crate::mesh::MergedLoaded {
+            mesh: handle,
+            materials,
+        })
+    }
+
+    /// The material slices of a mesh, or `None` for a stale handle.
+    ///
+    /// Returned by value, not by reference: the registry hands out an `Rc<Mesh>` and a
+    /// reference into it cannot outlive the call. There is one slice per material, so
+    /// this is a copy of a handful of integers, not of geometry.
+    pub fn mesh_submeshes(&self, handle: MeshHandle) -> Option<Vec<crate::mesh::SubMesh>> {
+        let mesh = self.meshes.get(handle)?;
+        Some(mesh.submeshes().to_vec())
     }
 
     /// The OBJ file `handle` was loaded from, or `None` for a generated mesh.

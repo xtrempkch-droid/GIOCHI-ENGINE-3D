@@ -6,6 +6,31 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Adicionado — sub-malhas num único `GpuMesh` (issue #19 §2.2)
+
+O item da issue que é explicitamente ABI-neutro. `Mesh::from_parts` funde a geometria de
+vários materiais num só VBO/EBO e regista as fronteiras como `SubMesh { index_offset,
+index_count, material_index }` (`#[repr(C)]`, `u32` no índice de material — `usize` não
+tem tipo C). `Mesh::draw_submesh` desenha uma fatia; `Mesh::submeshes` lista-as.
+
+- `RenderContext3D::load_gltf_merged` / `load_obj_merged` devolvem `MergedLoaded { mesh,
+  materials }`: **um** upload, **um** handle, **uma** bounding sphere, em vez de um handle
+  por material que o chamador tem de manter em passo. As variantes por-primitiva
+  (`load_gltf_meshes`, `load_obj_meshes`) ficam como estavam.
+- `RenderContext3D::create_mesh_parts` e `mesh_submeshes`. A reparação de normais corre
+  **por parte**, antes da fusão: depois de concatenar, o enrolamento de uma parte decidiria
+  as normais de outra.
+- As fatias ladrilham `0..index_count` sem sobreposição, e os índices de cada parte são
+  validados contra os **seus próprios** vértices — as duas regras que impedem um desenho
+  de ler os triângulos do material vizinho. `merge_parts` é uma função livre exactamente
+  para serem testáveis sem GPU: uma regra só testada em máquina com ecrã é uma regra que
+  a consola continua a errar.
+- Sem alteração de ABI: `MeshHandle` continua um `u64` opaco e nenhuma struct `#[repr(C)]`
+  pública mudou de tamanho.
+
+6 testes novos em `mesh::gpu_mesh`, sem contexto GL.
+
+
 ### Publicado no crates.io — `giochi-engine` e `giochi-engine-3d` 0.5.6
 
 ```

@@ -12,11 +12,33 @@ mod static_batch;
 mod vertex;
 
 pub use gltf_loader::{load_gltf, load_gltf_from_slice, GltfMaterial, GltfModel, GltfPrimitive};
-pub use gpu_mesh::{Mesh, FORCE_NO_VAO_ENV};
+pub use gpu_mesh::{Mesh, MeshPart, SubMesh, FORCE_NO_VAO_ENV};
 pub use obj_loader::{load_obj, load_obj_primitives, ObjMaterial, ObjPrimitive};
 pub use primitives::{cube, plane, sphere};
 pub use static_batch::{supports_u32_indices, StaticBatch, StaticBatchBuilder};
 pub use vertex::{needs_normal_repair, prepare_normals, Vertex};
+
+/// A file uploaded as **one** mesh whose material slices are [`SubMesh`]es.
+///
+/// This is the shape issue #19 §2.2 asks for: a modelled object with four textures is one
+/// upload, one `MeshHandle` and one bounding sphere, instead of four handles the caller
+/// has to keep in step. [`Mesh::submeshes`] gives the ranges, and `materials[i]` is what
+/// slice `i` should be drawn with.
+#[derive(Debug, Clone)]
+pub struct MergedLoaded<M> {
+    /// The single GPU mesh holding every primitive.
+    pub mesh: u64,
+    /// One entry per [`SubMesh`], in the same order as the slices. `None` when the file
+    /// named no material for that slice — the spec's default, not a made-up one.
+    pub materials: Vec<Option<M>>,
+}
+
+impl<M> MergedLoaded<M> {
+    /// How many material slices the mesh has.
+    pub fn submesh_count(&self) -> usize {
+        self.materials.len()
+    }
+}
 
 /// A glTF file that has been uploaded: its primitives as GPU handles, plus the model itself.
 ///

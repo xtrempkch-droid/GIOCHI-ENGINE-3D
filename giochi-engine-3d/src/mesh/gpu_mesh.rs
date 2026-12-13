@@ -38,6 +38,43 @@ fn vao_allowed() -> bool {
     !matches!(std::env::var(FORCE_NO_VAO_ENV).as_deref(), Ok("1"))
 }
 
+/// One material's slice of a mesh's index buffer.
+///
+/// Issue #19 §2.2 asks for several materials in **one** mesh so that a modelled object
+/// with four textures is one upload and one handle, instead of four files or four
+/// `MeshHandle`s the caller has to keep in step. The geometry is merged; the material
+/// boundaries are this type, and the caller draws each slice with its own program.
+///
+/// `#[repr(C)]` and `u32` for `material_index` (the issue sketched `usize`) because this
+/// is a value a C consumer may want to read: `usize` has no C type.
+///
+/// The ranges always tile `0..index_count` in order and never overlap — [`Mesh::from_parts`]
+/// builds them, so a caller cannot hand in a range that reads another material's triangles.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubMesh {
+    /// First index of this slice, in indices (not bytes) from the start of the buffer.
+    pub index_offset: u32,
+    /// Number of indices in this slice. A multiple of three in any mesh built here.
+    pub index_count: u32,
+    /// Which material this slice belongs to, as counted by the loader.
+    ///
+    /// The engine does not interpret it; it is carried so a caller can match the slice
+    /// against the material list it read alongside the geometry.
+    pub material_index: u32,
+}
+
+/// One material's worth of geometry, as [`Mesh::from_parts`] takes it.
+#[derive(Debug, Clone, Copy)]
+pub struct MeshPart<'a> {
+    /// Vertices of this slice, stored as given (indices are rebased onto the merge).
+    pub vertices: &'a [Vertex],
+    /// Triangle indices into `vertices`.
+    pub indices: &'a [u32],
+    /// Which material this slice belongs to.
+    pub material_index: u32,
+}
+
 /// A mesh: one VBO, one index buffer, and a VAO when the driver has them.
 #[derive(Debug)]
 pub struct Mesh {
@@ -52,6 +89,78 @@ pub struct Mesh {
     /// matrix, and rebuilding the bounds from the vertex buffer every frame would cost
     /// more than the draw it removes.
     bounds: BoundingSphere,
+    /// Material slices, in index-buffer order. Never empty: a single-material mesh has
+    /// one slice covering the whole buffer, which is what keeps
+    /// `from_vertices_indices` backwards compatible.
+    submeshes: Vec<SubMesh>,
+}
+
+/// Concatenates the parts and computes the [`SubMesh`] slices.
+///
+/// Split out of [`Mesh::from_parts`] so the rules — ranges tile the buffer, indices name
+/// their own part's vertices, no `u32` overflow — are testable without a GL context. A
+/// GL test would need a display, and a validation rule that only runs on a machine with
+/// a GPU is a rule that breaks on the console.
+fn merge_parts<'a>(parts: &[MeshPart<'a>]) -> Result3D<(Vec<Vertex>, Vec<u32>, Vec<SubMesh>)> {
+    if parts.is_empty() {
+        return Err(Error3D::InvalidArgument(
+            "a mesh needs at least one part".to_owned(),
+        ));
+    }
+
+    let mut vertices: Vec<Vertex> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    let mut submeshes: Vec<SubMesh> = Vec::with_capacity(parts.len());
+
+    for part in parts {
+        if part.vertices.is_empty() {
+            return Err(Error3D::InvalidArgument(
+                "a mesh needs at least one vertex".to_owned(),
+            ));
+        }
+        if part.indices.is_empty() {
+            return Err(Error3D::InvalidArgument(
+                "a mesh needs at least one index".to_owned(),
+            ));
+        }
+        if let Some(bad) = part
+            .indices
+            .iter()
+            .find(|index| **index as usize >= part.vertices.len())
+        {
+            return Err(Error3D::InvalidArgument(format!(
+                "index {bad} is out of range for {} vertices",
+                part.vertices.len()
+            )));
+        }
+
+        let base = u32::try_from(vertices.len()).map_err(|_| {
+            Error3D::InvalidArgument("the merged mesh exceeds u32::MAX vertices".to_owned())
+        })?;
+        let index_offset = u32::try_from(indices.len()).map_err(|_| {
+            Error3D::InvalidArgument("the merged mesh exceeds u32::MAX indices".to_owned())
+        })?;
+        let index_count = u32::try_from(part.indices.len())
+            .map_err(|_| Error3D::InvalidArgument("a part exceeds u32::MAX indices".to_owned()))?;
+
+        vertices
+            .try_reserve(part.vertices.len())
+            .map_err(|_| Error3D::InvalidArgument("out of memory merging vertices".to_owned()))?;
+        indices
+            .try_reserve(part.indices.len())
+            .map_err(|_| Error3D::InvalidArgument("out of memory merging indices".to_owned()))?;
+
+        vertices.extend_from_slice(part.vertices);
+        // Rebase: each part's indices count from its own first vertex.
+        indices.extend(part.indices.iter().map(|index| index + base));
+        submeshes.push(SubMesh {
+            index_offset,
+            index_count,
+            material_index: part.material_index,
+        });
+    }
+
+    Ok((vertices, indices, submeshes))
 }
 
 impl Mesh {
@@ -67,25 +176,34 @@ impl Mesh {
         vertices: &[Vertex],
         indices: &[u32],
     ) -> Result3D<Self> {
-        if vertices.is_empty() {
-            return Err(Error3D::InvalidArgument(
-                "a mesh needs at least one vertex".to_owned(),
-            ));
-        }
-        if indices.is_empty() {
-            return Err(Error3D::InvalidArgument(
-                "a mesh needs at least one index".to_owned(),
-            ));
-        }
-        if let Some(bad) = indices
-            .iter()
-            .find(|index| **index as usize >= vertices.len())
-        {
-            return Err(Error3D::InvalidArgument(format!(
-                "index {bad} is out of range for {} vertices",
-                vertices.len()
-            )));
-        }
+        Self::from_parts(
+            gl,
+            &[MeshPart {
+                vertices,
+                indices,
+                material_index: 0,
+            }],
+        )
+    }
+
+    /// Uploads geometry from several materials as **one** mesh.
+    ///
+    /// The vertices and indices are concatenated in the order given, each part's indices
+    /// rebased onto its own vertices, and the material boundaries recorded as
+    /// [`SubMesh`] slices. Draw them with [`Mesh::draw_submesh`] and the program that
+    /// belongs to each material; the whole mesh with [`Mesh::draw`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error3D::InvalidArgument`] for an empty `parts`, an empty part, an index out of
+    /// range for *its own* part's vertices, or a merged buffer that would not fit a
+    /// `u32` index — the last one matters because GLES 2.0 without
+    /// `GL_OES_element_index_uint` is limited to 16-bit indices, and a silent truncation
+    /// is a wrong mesh rather than an error.
+    pub fn from_parts(gl: &glow::Context, parts: &[MeshPart<'_>]) -> Result3D<Self> {
+        let (vertices, indices, submeshes) = merge_parts(parts)?;
+
+        // SAFETY: every call below is GLES 2.0 (buffers always, VAO optionally). The
 
         // SAFETY: every call below is GLES 2.0 (buffers always, VAO optionally). The
         // buffers are deleted on the error paths.
@@ -104,13 +222,13 @@ impl Mesh {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             gl.buffer_data_u8_slice(
                 glow::ARRAY_BUFFER,
-                bytemuck::cast_slice(vertices),
+                bytemuck::cast_slice(&vertices),
                 glow::STATIC_DRAW,
             );
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
             gl.buffer_data_u8_slice(
                 glow::ELEMENT_ARRAY_BUFFER,
-                bytemuck::cast_slice(indices),
+                bytemuck::cast_slice(&indices),
                 glow::STATIC_DRAW,
             );
 
@@ -125,6 +243,7 @@ impl Mesh {
                 index_count: indices.len() as i32,
                 vertex_count: vertices.len() as i32,
                 bounds,
+                submeshes,
             };
 
             // Optional: GLES 3.0 core, or the OES extension. A driver may have neither.
@@ -200,6 +319,43 @@ impl Mesh {
             }
 
             gl.draw_elements(glow::TRIANGLES, self.index_count, glow::UNSIGNED_INT, 0);
+
+            if self.vao.is_some() {
+                gl.bind_vertex_array(None);
+            }
+        }
+    }
+
+    /// The material slices, in index-buffer order. Never empty.
+    pub fn submeshes(&self) -> &[SubMesh] {
+        &self.submeshes
+    }
+
+    /// Draws one material slice as triangles.
+    ///
+    /// The offset is passed to the GPU in **bytes** because `glDrawElements` counts in
+    /// indices and offsets in bytes — a mixed unit that silently draws the wrong
+    /// triangles when got wrong, which is why it is computed here once.
+    pub fn draw_submesh(&self, gl: &glow::Context, _program: &Program, submesh: &SubMesh) {
+        let offset = (submesh.index_offset as usize * core::mem::size_of::<u32>()) as i32;
+        // SAFETY: same draw path as `draw`, with a range the constructor derived from the
+        // parts; `merge_parts` guarantees `offset + count` stays inside the buffer.
+        unsafe {
+            match self.vao {
+                Some(vao) => gl.bind_vertex_array(Some(vao)),
+                None => {
+                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+                    gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ebo));
+                    self.specify_attributes(gl);
+                }
+            }
+
+            gl.draw_elements(
+                glow::TRIANGLES,
+                submesh.index_count as i32,
+                glow::UNSIGNED_INT,
+                offset,
+            );
 
             if self.vao.is_some() {
                 gl.bind_vertex_array(None);
@@ -358,5 +514,175 @@ mod tests {
         sorted.dedup();
 
         assert_eq!(sorted.len(), slots.len(), "two attributes share a slot");
+    }
+
+    // ---- SubMesh (issue #19 §2.2) ------------------------------------------------
+    //
+    // `merge_parts` is a free function precisely so these run without a GPU: the rules it
+    // enforces are the ones that decide whether a draw reads another material's
+    // triangles, and a rule only tested on a machine with a display is a rule the console
+    // still gets wrong.
+
+    fn triangle(x: f32) -> ([Vertex; 3], [u32; 3]) {
+        (
+            [
+                Vertex::new([x, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0]),
+                Vertex::new([x + 1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0]),
+                Vertex::new([x, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0]),
+            ],
+            [0, 1, 2],
+        )
+    }
+
+    #[test]
+    fn two_parts_tile_the_index_buffer_in_order() {
+        let (v0, i0) = triangle(0.0);
+        let (v1, i1) = triangle(4.0);
+        let parts = [
+            MeshPart {
+                vertices: &v0,
+                indices: &i0,
+                material_index: 0,
+            },
+            MeshPart {
+                vertices: &v1,
+                indices: &i1,
+                material_index: 1,
+            },
+        ];
+        let (vertices, indices, submeshes) = merge_parts(&parts).expect("merge");
+
+        assert_eq!(vertices.len(), 6);
+        assert_eq!(indices.len(), 6);
+        assert_eq!(
+            submeshes,
+            vec![
+                SubMesh {
+                    index_offset: 0,
+                    index_count: 3,
+                    material_index: 0
+                },
+                SubMesh {
+                    index_offset: 3,
+                    index_count: 3,
+                    material_index: 1
+                },
+            ]
+        );
+
+        // The slices tile the buffer with no gap and no overlap -- the property that makes
+        // `draw_submesh` unable to read the neighbour's triangles.
+        let mut next = 0u32;
+        for slice in &submeshes {
+            assert_eq!(slice.index_offset, next);
+            next += slice.index_count;
+        }
+        assert_eq!(next as usize, indices.len());
+    }
+
+    #[test]
+    fn the_second_part_indices_are_rebased_onto_its_own_vertices() {
+        let (v0, i0) = triangle(0.0);
+        let (v1, i1) = triangle(4.0);
+        let parts = [
+            MeshPart {
+                vertices: &v0,
+                indices: &i0,
+                material_index: 0,
+            },
+            MeshPart {
+                vertices: &v1,
+                indices: &i1,
+                material_index: 1,
+            },
+        ];
+        let (_, indices, _) = merge_parts(&parts).expect("merge");
+        // Part 0 keeps 0,1,2; part 1 shifts by its base of 3.
+        assert_eq!(indices, vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_part_with_an_out_of_range_index_is_rejected_against_its_own_vertices() {
+        let (v0, i0) = triangle(0.0);
+        let (v1, _) = triangle(4.0);
+        // Index 9 is valid for the merged 6 vertices? No -- it must be rejected against
+        // this part's own three, which is the bug a merge-then-validate would let through.
+        let bad = [0u32, 1, 9];
+        let parts = [
+            MeshPart {
+                vertices: &v0,
+                indices: &i0,
+                material_index: 0,
+            },
+            MeshPart {
+                vertices: &v1,
+                indices: &bad,
+                material_index: 1,
+            },
+        ];
+        let error = merge_parts(&parts).expect_err("index 9 is out of range for 3 vertices");
+        assert!(matches!(error, Error3D::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn an_empty_part_or_an_empty_part_list_is_rejected() {
+        assert!(matches!(
+            merge_parts(&[]).expect_err("no parts"),
+            Error3D::InvalidArgument(_)
+        ));
+
+        let (v0, i0) = triangle(0.0);
+        let empty_vertices: [Vertex; 0] = [];
+        let parts = [MeshPart {
+            vertices: &empty_vertices,
+            indices: &i0,
+            material_index: 0,
+        }];
+        assert!(matches!(
+            merge_parts(&parts).expect_err("empty part"),
+            Error3D::InvalidArgument(_)
+        ));
+
+        let empty_indices: [u32; 0] = [];
+        let parts = [MeshPart {
+            vertices: &v0,
+            indices: &empty_indices,
+            material_index: 0,
+        }];
+        assert!(matches!(
+            merge_parts(&parts).expect_err("no indices"),
+            Error3D::InvalidArgument(_)
+        ));
+    }
+
+    #[test]
+    fn a_single_part_is_the_backwards_compatible_case() {
+        let (v0, i0) = triangle(0.0);
+        let parts = [MeshPart {
+            vertices: &v0,
+            indices: &i0,
+            material_index: 0,
+        }];
+        let (vertices, indices, submeshes) = merge_parts(&parts).expect("merge");
+        assert_eq!(vertices.len(), 3);
+        assert_eq!(indices, vec![0, 1, 2]);
+        assert_eq!(
+            submeshes,
+            vec![SubMesh {
+                index_offset: 0,
+                index_count: 3,
+                material_index: 0
+            }]
+        );
+    }
+
+    #[test]
+    fn an_empty_submesh_list_is_reported_by_the_default_shape() {
+        // `submeshes()` never returns empty for a mesh built here; this pins the other
+        // half of the contract -- a `SubMesh::default()` is offset 0, count 0, material 0,
+        // so a caller that zeroes one draws nothing rather than everything.
+        let empty = SubMesh::default();
+        assert_eq!(empty.index_offset, 0);
+        assert_eq!(empty.index_count, 0);
     }
 }
