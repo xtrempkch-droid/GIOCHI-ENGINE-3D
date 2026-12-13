@@ -8,6 +8,7 @@ mod gltf_loader;
 mod gpu_mesh;
 mod obj_loader;
 mod primitives;
+mod skin;
 mod static_batch;
 mod vertex;
 
@@ -15,6 +16,7 @@ pub use gltf_loader::{load_gltf, load_gltf_from_slice, GltfMaterial, GltfModel, 
 pub use gpu_mesh::{Mesh, MeshPart, SubMesh, FORCE_NO_VAO_ENV};
 pub use obj_loader::{load_obj, load_obj_primitives, ObjMaterial, ObjPrimitive};
 pub use primitives::{cube, plane, sphere};
+pub use skin::{SkinVertex, INFLUENCES, MAX_BONES};
 pub use static_batch::{supports_u32_indices, StaticBatch, StaticBatchBuilder};
 pub use vertex::{needs_normal_repair, prepare_normals, Vertex};
 

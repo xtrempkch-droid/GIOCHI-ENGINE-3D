@@ -19,6 +19,7 @@ features = ["sdl2-bundled"]
 
 [dependencies]
 sdl2 = { workspace = true }
+image = { workspace = true, optional = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 notify = { workspace = true, optional = true }
@@ -65,6 +66,14 @@ name = "ui_render"
 required-features = ["devtools"]
 
 [[example]]
+name = "image_probe"
+path = "examples/image_probe.rs"
+# It probes SDL2_image itself (ADR-080), so it needs that backend rather than the
+# `pure-rust-codecs` one — the whole point of the probe is to measure SDL2_image's
+# per-format flags.
+required-features = ["sdl2-image"]
+
+[[example]]
 name = "i18n_demo"
 path = "examples/i18n_demo.rs"
 
@@ -103,8 +112,16 @@ required-features = ["physics-2d"]
 
 [features]
 # Compila o SDL2 do código-fonte — o padrão, e o que o CI usa em x86_64.
-default = ["sdl2-bundled"]
+default = ["sdl2-bundled", "sdl2-image"]
 sdl2-bundled = ["sdl2/bundled"]
+# SDL2_image: the historical decoder, and the default so nothing changes silently.
+# Turning it off is what lets a target stop linking the library at all.
+sdl2-image = ["sdl2/image"]
+# Issue #19 §2.3: decode PNG/JPEG/BMP with the `image` crate instead of SDL2_image, so a
+# Buildroot sysroot needs no `libsdl2-image`. Combine with `--no-default-features` or the
+# default `sdl2-image` wins — see `src/render/decode.rs` for why that precedence is
+# deterministic rather than an error.
+pure-rust-codecs = ["dep:image"]
 # Usa o SDL2 do sistema via pkg-config. É o caminho para embarcado, cuja imagem
 # já traz o SDL2 com KMSDRM — e é o que permite cross-compilar para aarch64 sem
 # compilar uma segunda cópia da biblioteca.

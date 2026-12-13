@@ -88,6 +88,9 @@ feature_floor_sets=(
     "1.88|giochi-engine|devtools"
     "1.88|giochi-engine-3d|hud"
     "1.86|giochi-engine|hot_reload"
+    # Issue #19 §2.3. `image` is pinned to `=0.25.9` precisely because 0.25.10 declares
+    # 1.88; this line is what fails if someone bumps it without checking.
+    "1.86|giochi-engine|pure-rust-codecs"
 )
 
 echo "==> workspace floor: $workspace_floor"

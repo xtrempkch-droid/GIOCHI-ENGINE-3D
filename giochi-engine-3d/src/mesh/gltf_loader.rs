@@ -139,6 +139,12 @@ pub struct GltfPrimitive {
     pub indices: Vec<u32>,
     /// The material, if the primitive named one.
     pub material: Option<GltfMaterial>,
+    /// Per-vertex skin data, one entry per vertex in [`Self::vertices`].
+    ///
+    /// `None` when the file has no `JOINTS_0`/`WEIGHTS_0` — the common case, and the
+    /// reason this is optional rather than a zeroed vector: a static mesh should not pay
+    /// for a skin buffer it can never use.
+    pub skin: Option<Vec<super::skin::SkinVertex>>,
 }
 
 impl GltfPrimitive {
@@ -396,6 +402,17 @@ fn read_primitive(
         .read_tex_coords(0)
         .map(|uvs| uvs.into_f32().collect())
         .unwrap_or_default();
+    // `JOINTS_0`/`WEIGHTS_0` are `u8x4`/`u16x4`/`f32x4` in the spec. The reader converts
+    // all three to `u16`, which is the widest index a `u8` field has to represent, so a
+    // rig with more than 255 bones is rejected here instead of wrapping silently.
+    let joints: Vec<[u16; 4]> = reader
+        .read_joints(0)
+        .map(|joints| joints.into_u16().collect())
+        .unwrap_or_default();
+    let weights: Vec<[f32; 4]> = reader
+        .read_weights(0)
+        .map(|weights| weights.into_f32().collect())
+        .unwrap_or_default();
 
     let indices: Vec<u32> = match reader.read_indices() {
         Some(indices) => indices.into_u32().collect(),
@@ -430,6 +447,36 @@ fn read_primitive(
         let uv = uvs.get(vertex).copied().unwrap_or([0.0, 0.0]);
         vertices.push(Vertex::new(position.to_array(), normal, uv));
     }
+    // One skin entry per vertex, or none at all. A file that has only one of the two
+    // attributes is malformed; treating the missing half as zero is what makes it render
+    // as a rigid mesh instead of reading garbage from the other attribute's buffer.
+    let skin = if joints.is_empty() || weights.is_empty() {
+        None
+    } else {
+        let mut skin = Vec::with_capacity(vertices.len());
+        for vertex in 0..vertices.len() {
+            let joint = joints.get(vertex).copied().unwrap_or([0; 4]);
+            let weight = weights.get(vertex).copied().unwrap_or([0.0; 4]);
+            for index in joint {
+                if index as usize >= super::skin::MAX_BONES {
+                    return Err(Error3D::Asset(format!(
+                        "glTF {name} binds vertex {vertex} to bone {index}, above the \
+                         {} this shader supports",
+                        super::skin::MAX_BONES
+                    )));
+                }
+            }
+            let joint: [u8; 4] = [
+                joint[0] as u8,
+                joint[1] as u8,
+                joint[2] as u8,
+                joint[3] as u8,
+            ];
+            skin.push(super::skin::SkinVertex::from_f32(joint, weight));
+        }
+        Some(skin)
+    };
+
     if normals.is_empty() {
         prepare_normals(&mut vertices, &indices);
     } else {
@@ -452,6 +499,7 @@ fn read_primitive(
         vertices,
         indices,
         material,
+        skin,
     })
 }
 

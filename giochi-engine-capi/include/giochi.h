@@ -89,7 +89,7 @@ typedef uint64_t GiochiGlTextureHandle; /* 0 invalid */
 //   header declaration touched. It still bumps, because a version 6 consumer built
 //   against this header would fail to link against a version 6 library, and "accept
 //   the version you were built for" is the whole promise.
-#define GIOCHI_ABI_VERSION 7
+#define GIOCHI_ABI_VERSION 8
 
 // Largest asset the loader accepts, in bytes (64 MiB).
 #define GIOCHI_MAX_ASSET_SIZE ((64 * 1024) * 1024)
@@ -103,6 +103,10 @@ typedef uint64_t GiochiGlTextureHandle; /* 0 invalid */
 // Directional Blinn-Phong. Reads the engine's light, set with
 // `giochi_renderer3d_set_light` (part II §10.6).
 #define GIOCHI_SHADER_PHONG 2
+
+// `GIOCHI_SHADER_PHONG` with linear-blend skinning, 32 bones and four influences per
+// vertex. ABI 8. A mesh without skin data drawn with it renders exactly as `PHONG`.
+#define GIOCHI_SHADER_SKINNED 3
 
 // Success.
 #define GIOCHI_ERROR_OK 0
@@ -462,9 +466,23 @@ typedef struct GiochiTransform3D {
 //     float    position[3];
 //     float    normal[3];
 //     float    uv[2];
+//     uint8_t  joints[4];    /* ABI 8 */
+//     uint8_t  weights[4];   /* ABI 8, 0..255 == 0.0..1.0 */
 //     uint32_t _reserved[2];
-// } GiochiVertex3D;   /* size 40, align 4 */
+// } GiochiVertex3D;   /* size 48, align 4 */
 // ```
+//
+// # ABI 8 — skinning
+//
+// `joints` and `weights` are new in ABI 8. **`weights == {0, 0, 0, 0}` means "not
+// skinned"**, which is what makes every consumer written against ABI 7 keep working: a
+// vertex zero-initialised the way ABI 7 required (its `_reserved` was documented as
+// "must be zero") arrives here as a rigid vertex, not as one glued to bone 0.
+//
+// The size grew from 40 to 48 bytes. That is the reason the ABI number moved: the array
+// stride of `GiochiVertex3D` is part of the contract, so an ABI 7 binary must not be
+// pointed at an ABI 8 library. Consumers that cannot recompile can keep working against
+// an ABI 7 build — every symbol is unchanged, only the struct grew.
 typedef struct GiochiVertex3D {
     // Model-space position.
     float position[3];
@@ -473,6 +491,10 @@ typedef struct GiochiVertex3D {
     float normal[3];
     // Texture coordinate, `0.0..=1.0`.
     float uv[2];
+    // Bone indices for the four influences, at most 31. All zero when not skinned.
+    uint8_t joints[4];
+    // Influence weights, `0..=255` mapping to `0.0..=1.0`. All zero when not skinned.
+    uint8_t weights[4];
     // Reserved for ABI-compatible growth. Must be zero.
     uint32_t _reserved[2];
 } GiochiVertex3D;
@@ -572,6 +594,16 @@ typedef struct GiochiBloom {
     // Reserved for ABI-compatible growth. Must be zero.
     uint32_t _reserved[2];
 } GiochiBloom;
+
+// A 4×4 matrix in column-major order.
+//
+// Layout: `data[column * 4 + row]`. `data[12..15]` is the translation column.
+typedef struct GiochiMat4 {
+    // The 16 elements, column-major.
+    float data[16];
+    // Reserved for future ABI-compatible fields. Must be zero.
+    uint32_t _reserved[4];
+} GiochiMat4;
 
 // O input de um jogador, no sentido em que o cliente o envia.
 typedef struct GiochiNetInput {
@@ -1532,7 +1564,8 @@ int32_t giochi_shader_load(const char *vert_path, const char *frag_path, uint64_
 
 // Compiles one of the shaders the engine ships (§10.6).
 //
-// `which` is `GIOCHI_SHADER_FLAT`, `GIOCHI_SHADER_TEXTURED` or `GIOCHI_SHADER_PHONG`;
+// `which` is `GIOCHI_SHADER_FLAT`, `GIOCHI_SHADER_TEXTURED`, `GIOCHI_SHADER_PHONG` or
+// `GIOCHI_SHADER_SKINNED`;
 // anything else is `GIOCHI_ERROR_INVALID_ARGUMENT` rather than a guess.
 //
 // # C ABI
@@ -1760,6 +1793,38 @@ int32_t giochi_renderer3d_draw_mesh(GiochiEngine3D *engine,
                                     const struct GiochiTransform3D *model,
                                     const struct GiochiCamera3D *camera,
                                     struct GiochiColor3D color);
+
+// Draws a skinned mesh with up to 32 bone matrices.
+//
+// `bones` holds `bone_count` column-major 4×4 matrices, in **skin space** (the inverse
+// bind pose already applied). `bone_count` must be `1..=32`; the tail up to 32 is padded
+// with the identity, so a rig with fewer bones than the shader allows needs no full
+// array.
+//
+// `shader` must be `GIOCHI_SHADER_SKINNED` (or a program that declares `u_bones[32]` and
+// `u_skinned`); drawing a skinned mesh with `GIOCHI_SHADER_PHONG` is not an error — the
+// uniforms simply are not there — but the mesh renders rigid.
+//
+// # C ABI
+//
+// ```c
+// int32_t giochi_renderer3d_draw_mesh_skinned(GiochiEngine3D* engine,
+//                                             GiochiMeshHandle mesh,
+//                                             GiochiShaderHandle shader,
+//                                             const GiochiTransform3D* model,
+//                                             const GiochiCamera3D* camera,
+//                                             GiochiColor3D color,
+//                                             const GiochiMat4* bones,
+//                                             uint32_t bone_count);
+// ```
+int32_t giochi_renderer3d_draw_mesh_skinned(GiochiEngine3D *engine,
+                                            uint64_t mesh,
+                                            uint64_t shader,
+                                            const struct GiochiTransform3D *model,
+                                            const struct GiochiCamera3D *camera,
+                                            struct GiochiColor3D color,
+                                            const struct GiochiMat4 *bones,
+                                            uint32_t bone_count);
 
 // Draws `mesh` sampling `texture`, with `tint` multiplied over the sample.
 //
@@ -2281,7 +2346,7 @@ uint32_t giochi_abi_version(void);
 
 // Returns the engine version packed as `major << 16 | minor << 8 | patch`.
 //
-// For version `0.5.6` this returns `0x0005_0006`.
+// For version `0.5.7` this returns `0x0005_0007`.
 //
 // # C ABI
 //

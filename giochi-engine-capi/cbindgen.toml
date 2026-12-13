@@ -114,5 +114,9 @@ exclude = ["GiochiEngine3D", "InstancingBackend"]
 "Transform3D" = "GiochiTransform3D"
 "Camera3D" = "GiochiCamera3D"
 "DirectionalLight" = "GiochiDirectionalLight"
+# ABI 8. Exposed for the bone array of `giochi_renderer3d_draw_mesh_skinned` only: the
+# engine still composes the model and the view-projection from `GiochiTransform3D` and
+# `GiochiCamera3D`, so the ADR that keeps matrices out of the ABI holds everywhere else.
+"Mat4" = "GiochiMat4"
 "Fog" = "GiochiFog"
 "Bloom" = "GiochiBloom"

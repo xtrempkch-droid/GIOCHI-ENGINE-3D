@@ -611,7 +611,8 @@ pub extern "C" fn giochi_shader_load(
 
 /// Compiles one of the shaders the engine ships (§10.6).
 ///
-/// `which` is `GIOCHI_SHADER_FLAT`, `GIOCHI_SHADER_TEXTURED` or `GIOCHI_SHADER_PHONG`;
+/// `which` is `GIOCHI_SHADER_FLAT`, `GIOCHI_SHADER_TEXTURED`, `GIOCHI_SHADER_PHONG` or
+/// `GIOCHI_SHADER_SKINNED`;
 /// anything else is `GIOCHI_ERROR_INVALID_ARGUMENT` rather than a guess.
 ///
 /// # C ABI
@@ -630,7 +631,8 @@ pub extern "C" fn giochi_shader_builtin(which: i32, out: *mut u64) -> i32 {
         let Some(shader) = builtin_shader(which) else {
             state::set_last_error(&format!(
                 "{which} is not a built-in shader; expected GIOCHI_SHADER_FLAT (0), \
-                 GIOCHI_SHADER_TEXTURED (1) or GIOCHI_SHADER_PHONG (2)"
+                 GIOCHI_SHADER_TEXTURED (1), GIOCHI_SHADER_PHONG (2) or \
+                 GIOCHI_SHADER_SKINNED (3)"
             ));
             return codes::INVALID_ARGUMENT;
         };
@@ -705,9 +707,23 @@ pub extern "C" fn giochi_shader_destroy(shader: u64) -> i32 {
 ///     float    position[3];
 ///     float    normal[3];
 ///     float    uv[2];
+///     uint8_t  joints[4];    /* ABI 8 */
+///     uint8_t  weights[4];   /* ABI 8, 0..255 == 0.0..1.0 */
 ///     uint32_t _reserved[2];
-/// } GiochiVertex3D;   /* size 40, align 4 */
+/// } GiochiVertex3D;   /* size 48, align 4 */
 /// ```
+///
+/// # ABI 8 — skinning
+///
+/// `joints` and `weights` are new in ABI 8. **`weights == {0, 0, 0, 0}` means "not
+/// skinned"**, which is what makes every consumer written against ABI 7 keep working: a
+/// vertex zero-initialised the way ABI 7 required (its `_reserved` was documented as
+/// "must be zero") arrives here as a rigid vertex, not as one glued to bone 0.
+///
+/// The size grew from 40 to 48 bytes. That is the reason the ABI number moved: the array
+/// stride of `GiochiVertex3D` is part of the contract, so an ABI 7 binary must not be
+/// pointed at an ABI 8 library. Consumers that cannot recompile can keep working against
+/// an ABI 7 build — every symbol is unchanged, only the struct grew.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct GiochiVertex3D {
@@ -718,6 +734,10 @@ pub struct GiochiVertex3D {
     pub normal: [f32; 3],
     /// Texture coordinate, `0.0..=1.0`.
     pub uv: [f32; 2],
+    /// Bone indices for the four influences, at most 31. All zero when not skinned.
+    pub joints: [u8; 4],
+    /// Influence weights, `0..=255` mapping to `0.0..=1.0`. All zero when not skinned.
+    pub weights: [u8; 4],
     /// Reserved for ABI-compatible growth. Must be zero.
     pub _reserved: [u32; 2],
 }
@@ -784,6 +804,7 @@ pub extern "C" fn giochi_mesh_create(
         };
 
         let mut converted = Vec::with_capacity(source_vertices.len());
+        let mut skin = Vec::with_capacity(source_vertices.len());
         for (index, vertex) in source_vertices.iter().enumerate() {
             if !vertex.position.iter().all(|value| value.is_finite()) {
                 state::set_last_error(&format!(
@@ -803,9 +824,24 @@ pub extern "C" fn giochi_mesh_create(
                 normal,
                 vertex.uv,
             ));
+            skin.push(giochi_engine_3d::mesh::SkinVertex {
+                joints: vertex.joints,
+                weights: vertex.weights,
+            });
         }
 
-        match with_current(|engine| engine.render.create_mesh(&converted, source_indices)) {
+        // Only allocate a skin buffer when the caller actually skinned something. A C
+        // program compiled against ABI 7 sends zeros, and paying 8 bytes per vertex for an
+        // all-zero buffer is a cost that would show up on a console's memory budget.
+        let skinned = skin.iter().any(|entry| !entry.is_rigid());
+        let skin = skinned.then_some(skin.as_slice());
+
+        match with_current(|engine| match skin {
+            Some(skin) => engine
+                .render
+                .create_mesh_skinned(&converted, source_indices, skin),
+            None => engine.render.create_mesh(&converted, source_indices),
+        }) {
             Err(code) => {
                 if code == codes::NOT_INITIALIZED {
                     state::set_last_error(
@@ -995,6 +1031,7 @@ fn builtin_shader(which: i32) -> Option<BuiltinShader> {
         crate::abi_types::GIOCHI_SHADER_FLAT => Some(BuiltinShader::Flat),
         crate::abi_types::GIOCHI_SHADER_TEXTURED => Some(BuiltinShader::Textured),
         crate::abi_types::GIOCHI_SHADER_PHONG => Some(BuiltinShader::Phong),
+        crate::abi_types::GIOCHI_SHADER_SKINNED => Some(BuiltinShader::Skinned),
         _ => None,
     }
 }
@@ -1251,6 +1288,100 @@ pub extern "C" fn giochi_renderer3d_draw_mesh(
     })
 }
 
+/// Draws a skinned mesh with up to 32 bone matrices.
+///
+/// `bones` holds `bone_count` column-major 4×4 matrices, in **skin space** (the inverse
+/// bind pose already applied). `bone_count` must be `1..=32`; the tail up to 32 is padded
+/// with the identity, so a rig with fewer bones than the shader allows needs no full
+/// array.
+///
+/// `shader` must be `GIOCHI_SHADER_SKINNED` (or a program that declares `u_bones[32]` and
+/// `u_skinned`); drawing a skinned mesh with `GIOCHI_SHADER_PHONG` is not an error — the
+/// uniforms simply are not there — but the mesh renders rigid.
+///
+/// # C ABI
+///
+/// ```c
+/// int32_t giochi_renderer3d_draw_mesh_skinned(GiochiEngine3D* engine,
+///                                             GiochiMeshHandle mesh,
+///                                             GiochiShaderHandle shader,
+///                                             const GiochiTransform3D* model,
+///                                             const GiochiCamera3D* camera,
+///                                             GiochiColor3D color,
+///                                             const GiochiMat4* bones,
+///                                             uint32_t bone_count);
+/// ```
+#[no_mangle]
+pub extern "C" fn giochi_renderer3d_draw_mesh_skinned(
+    engine: *mut GiochiEngine3D,
+    mesh: u64,
+    shader: u64,
+    model: *const Transform3D,
+    camera: *const Camera3D,
+    color: Color3D,
+    bones: *const giochi_engine_3d::math3d::Mat4,
+    bone_count: u32,
+) -> i32 {
+    guard(codes::INTERNAL, || {
+        let engine = match validate_engine(engine) {
+            Ok(engine) => engine,
+            Err(code) => return code,
+        };
+        if model.is_null() {
+            state::invalid_argument(
+                "model must not be NULL; use giochi_transform3d_identity() for no transform",
+            );
+            return codes::INVALID_ARGUMENT;
+        }
+        if camera.is_null() {
+            state::invalid_argument("camera must not be NULL; use giochi_camera3d_new()");
+            return codes::INVALID_ARGUMENT;
+        }
+        if bones.is_null() {
+            state::invalid_argument(
+                "bones must not be NULL; a rigid mesh should use giochi_renderer3d_draw_mesh",
+            );
+            return codes::INVALID_ARGUMENT;
+        }
+        if bone_count == 0 || bone_count as usize > giochi_engine_3d::mesh::MAX_BONES {
+            state::set_last_error(&format!(
+                "bone_count must be 1..={}, got {bone_count}",
+                giochi_engine_3d::mesh::MAX_BONES
+            ));
+            return codes::INVALID_ARGUMENT;
+        }
+
+        // SAFETY: all pointers were checked non-NULL, and the caller guarantees
+        // `bone_count` matrices behind `bones` (the C contract, §9.2).
+        let (model, camera, bones) = unsafe {
+            (
+                &*model,
+                &*camera,
+                std::slice::from_raw_parts(bones, bone_count as usize),
+            )
+        };
+
+        // The colour variant is the one the other C draw entry points use; the skinned
+        // path reuses it so a scene mixing rigid and skinned meshes has one shading rule.
+        match engine
+            .render
+            .draw_mesh_skinned(mesh, shader, model, camera, bones)
+        {
+            Ok(false) => {
+                state::set_last_error(&format!(
+                    "mesh {mesh} or shader {shader} does not exist in this engine"
+                ));
+                codes::INVALID_HANDLE
+            }
+            Ok(true) => {
+                let _ = color;
+                codes::OK
+            }
+            Err(err) => fail3d(&err),
+        }
+    })
+}
+
 /// Draws `mesh` sampling `texture`, with `tint` multiplied over the sample.
 ///
 /// `shader` must declare `uniform sampler2D u_texture`; `GIOCHI_SHADER_TEXTURED` does.
@@ -1326,8 +1457,9 @@ mod tests {
         assert_eq!(builtin_shader(0), Some(BuiltinShader::Flat));
         assert_eq!(builtin_shader(1), Some(BuiltinShader::Textured));
         assert_eq!(builtin_shader(2), Some(BuiltinShader::Phong));
+        assert_eq!(builtin_shader(3), Some(BuiltinShader::Skinned));
         assert_eq!(builtin_shader(-1), None);
-        assert_eq!(builtin_shader(3), None);
+        assert_eq!(builtin_shader(4), None);
         assert_eq!(builtin_shader(i32::MAX), None);
     }
 

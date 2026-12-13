@@ -24,15 +24,24 @@ pub enum BuiltinShader {
     /// the same sun are pixel-identical. The vertex shader reads the model matrix from
     /// attributes 3..6 instead of `u_model`.
     Instanced,
+    /// `Phong` with linear-blend skinning, up to
+    /// [`MAX_BONES`](crate::mesh::MAX_BONES) bones and four influences per vertex.
+    ///
+    /// The bone matrices go in the `u_bones[32]` uniform array and `u_skinned` says
+    /// whether the mesh has skin data at all — a mesh without a skin buffer drawn with
+    /// this shader renders exactly as `Phong`, so a caller can switch shaders without
+    /// switching meshes.
+    Skinned,
 }
 
 impl BuiltinShader {
     /// Every built-in, for tests and for `--help` output.
-    pub const ALL: [BuiltinShader; 4] = [
+    pub const ALL: [BuiltinShader; 5] = [
         BuiltinShader::Flat,
         BuiltinShader::Textured,
         BuiltinShader::Phong,
         BuiltinShader::Instanced,
+        BuiltinShader::Skinned,
     ];
 
     /// A stable name, used in logs and errors.
@@ -42,6 +51,7 @@ impl BuiltinShader {
             Self::Textured => "textured",
             Self::Phong => "phong",
             Self::Instanced => "instanced",
+            Self::Skinned => "skinned",
         }
     }
 
@@ -52,6 +62,7 @@ impl BuiltinShader {
             Self::Textured => include_str!("../../shaders/textured.vert"),
             Self::Phong => include_str!("../../shaders/phong.vert"),
             Self::Instanced => include_str!("../../shaders/instanced.vert"),
+            Self::Skinned => include_str!("../../shaders/skinned.vert"),
         }
     }
 
@@ -63,7 +74,9 @@ impl BuiltinShader {
             // Deliberately the same fragment source: an instanced scene must shade
             // exactly like the non-instanced one, or the two arms of the phase-17
             // benchmark would not be drawing the same picture.
-            Self::Phong | Self::Instanced => include_str!("../../shaders/phong.frag"),
+            Self::Phong | Self::Instanced | Self::Skinned => {
+                include_str!("../../shaders/phong.frag")
+            }
         }
     }
 
@@ -73,7 +86,7 @@ impl BuiltinShader {
     /// uniforms to `flat` is not an error (an unknown uniform is skipped) but is
     /// silently nothing, so it is worth being able to ask.
     pub fn reads_lighting(self) -> bool {
-        matches!(self, Self::Phong | Self::Instanced)
+        matches!(self, Self::Phong | Self::Instanced | Self::Skinned)
     }
 
     /// Whether the shader takes its model matrix from per-instance attributes.

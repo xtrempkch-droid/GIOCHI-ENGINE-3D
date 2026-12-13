@@ -652,6 +652,39 @@ impl RenderContext3D {
         Ok(self.meshes.insert(mesh))
     }
 
+    /// [`Self::create_mesh`] with per-vertex skin data.
+    ///
+    /// The C ABI path uses this whenever a caller sent at least one non-rigid vertex.
+    ///
+    /// # Errors
+    ///
+    /// As [`Mesh::from_parts_skinned`], including a skin length that does not match the
+    /// vertex count.
+    pub fn create_mesh_skinned(
+        &mut self,
+        vertices: &[Vertex],
+        indices: &[u32],
+        skin: &[crate::mesh::SkinVertex],
+    ) -> Result3D<MeshHandle> {
+        let repaired;
+        let vertices = if crate::mesh::needs_normal_repair(vertices) {
+            let mut copy = vertices.to_vec();
+            crate::mesh::prepare_normals(&mut copy, indices);
+            repaired = copy;
+            repaired.as_slice()
+        } else {
+            vertices
+        };
+
+        let parts = [crate::mesh::MeshPart {
+            vertices,
+            indices,
+            material_index: 0,
+        }];
+        let mesh = Mesh::from_parts_skinned(self.gl.glow(), &parts, Some(skin))?;
+        Ok(self.meshes.insert(mesh))
+    }
+
     /// Uploads several materials as **one** mesh, keeping the material boundaries.
     ///
     /// Normal repair runs per part, before the merge: a part's triangle strip only
@@ -787,6 +820,45 @@ impl RenderContext3D {
         })
     }
 
+    /// [`Self::create_mesh_parts`] with per-vertex skin data.
+    ///
+    /// `skin` must be one entry per merged vertex; the loaders produce it in the same
+    /// order they concatenate the parts.
+    ///
+    /// # Errors
+    ///
+    /// As [`Mesh::from_parts_skinned`], including a skin length that does not match the
+    /// merged vertex count.
+    pub fn create_mesh_parts_skinned(
+        &mut self,
+        parts: &[crate::mesh::MeshPart<'_>],
+        skin: &[crate::mesh::SkinVertex],
+    ) -> Result3D<MeshHandle> {
+        let repaired: Vec<(Vec<Vertex>, Vec<u32>)> = parts
+            .iter()
+            .map(|part| {
+                if crate::mesh::needs_normal_repair(part.vertices) {
+                    let mut vertices = part.vertices.to_vec();
+                    crate::mesh::prepare_normals(&mut vertices, part.indices);
+                    (vertices, part.indices.to_vec())
+                } else {
+                    (part.vertices.to_vec(), part.indices.to_vec())
+                }
+            })
+            .collect();
+        let merged: Vec<crate::mesh::MeshPart<'_>> = repaired
+            .iter()
+            .zip(parts)
+            .map(|((vertices, indices), part)| crate::mesh::MeshPart {
+                vertices,
+                indices,
+                material_index: part.material_index,
+            })
+            .collect();
+        let mesh = Mesh::from_parts_skinned(self.gl.glow(), &merged, Some(skin))?;
+        Ok(self.meshes.insert(mesh))
+    }
+
     /// Loads a glTF and uploads it as **one** mesh with one submesh per primitive.
     ///
     /// [`Self::load_gltf_meshes`] keeps one mesh per primitive, which is right when the
@@ -813,7 +885,28 @@ impl RenderContext3D {
                 material_index: index as u32,
             })
             .collect();
-        let handle = self.create_mesh_parts(&parts)?;
+        // Skin data is concatenated in the same order as the vertices. A primitive
+        // without `JOINTS_0` contributes rigid vertices, not a missing entry: the merged
+        // buffer has to stay one-to-one with the merged vertices or every influence after
+        // that primitive would shift onto the wrong vertex.
+        let mut skin: Vec<crate::mesh::SkinVertex> = Vec::new();
+        let mut any_skin = false;
+        for primitive in &model.primitives {
+            any_skin |= primitive.skin.is_some();
+            match &primitive.skin {
+                Some(entries) => skin.extend_from_slice(entries),
+                None => skin.extend(std::iter::repeat_n(
+                    crate::mesh::SkinVertex::RIGID,
+                    primitive.vertices.len(),
+                )),
+            }
+        }
+
+        let handle = if any_skin {
+            self.create_mesh_parts_skinned(&parts, &skin)?
+        } else {
+            self.create_mesh_parts(&parts)?
+        };
         let materials = model
             .primitives
             .iter()
@@ -1287,6 +1380,75 @@ impl RenderContext3D {
 
         self.upload_light_and_camera(program, &resolved);
         Ok(())
+    }
+
+    /// Draws a skinned mesh with up to [`MAX_BONES`](crate::mesh::MAX_BONES) bone matrices.
+    ///
+    /// `bones` are the **skin-space** matrices the loader or the animation system
+    /// produced (the inverse bind pose already applied). They are uploaded to
+    /// `u_bones[32]`; a shorter slice is padded to the identity, so a rig with fewer bones
+    /// than the shader allows does not need a full array.
+    ///
+    /// The mesh is expected to have skin data (`Mesh::has_skin`), which is what
+    /// `create_mesh_parts_skinned` uploads. A mesh without it still draws — `u_skinned`
+    /// is set to zero and the shader uses `u_model` alone — so the same scene can mix
+    /// rigid and skinned geometry without branching at the call site.
+    ///
+    /// # Errors
+    ///
+    /// As [`RenderContext3D::draw_mesh`]: a stale handle returns `Ok(false)` rather than
+    /// an error, and a front-face or camera error is propagated.
+    pub fn draw_mesh_skinned(
+        &mut self,
+        mesh: MeshHandle,
+        shader: ShaderHandle,
+        model: &Transform3D,
+        camera: &Camera3D,
+        bones: &[crate::math3d::Mat4],
+    ) -> Result3D<bool> {
+        let Some(mesh_ref) = self.meshes.get(mesh) else {
+            return Ok(false);
+        };
+        let Some(program) = self.shaders.get(shader) else {
+            return Ok(false);
+        };
+
+        let model_matrix = model.matrix();
+        // Same culling contract as `draw_mesh`: the frustum test runs before anything is
+        // uploaded, and a culled mesh counts as "not drawn" rather than as an error.
+        let frustum = self.culling_frustum(camera)?;
+        if self.is_culled(&mesh_ref, &model_matrix, frustum.as_ref()) {
+            self.frame_culled_draws += 1;
+            self.frame_culled_instances += 1;
+            return Ok(false);
+        }
+
+        let gl = self.gl.glow();
+        self.bind_and_upload_matrix(&program, &model_matrix, camera)?;
+
+        if mesh_ref.has_skin() {
+            // A rig with fewer bones than the shader declares: the missing entries must be
+            // the identity, not zero. An all-zero matrix collapses every vertex bound to
+            // it onto the origin, which looks like a corrupted mesh rather than a
+            // configuration mistake.
+            let identity = crate::math3d::Mat4::IDENTITY;
+            let mut padded = Vec::with_capacity(crate::mesh::MAX_BONES.max(bones.len()));
+            padded.extend_from_slice(bones);
+            while padded.len() < crate::mesh::MAX_BONES {
+                padded.push(identity);
+            }
+            program.set_mat4_array(gl, "u_bones[0]", &padded);
+            program.set_f32(gl, "u_skinned", 1.0);
+        } else {
+            program.set_f32(gl, "u_skinned", 0.0);
+        }
+
+        mesh_ref.draw(gl, &program);
+        // Only when the profiling feature is on: the counters exist for the overlay, and
+        // paying for them in a shipping build is the cost ADR-042 measured as avoidable.
+        #[cfg(feature = "profiling")]
+        self.counters.record_draw_calls(1);
+        Ok(true)
     }
 
     /// Binds `program` and uploads everything that does not depend on the model matrix.

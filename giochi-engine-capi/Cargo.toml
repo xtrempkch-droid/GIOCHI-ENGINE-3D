@@ -22,26 +22,29 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 # `[features]` below. Left implicit, `giochi-engine`'s default `sdl2-bundled` won the
 # feature union and `--features sdl2-system` built SDL2 from source through CMake —
 # which is the one thing the console cross-compile cannot do.
-giochi-engine = { path = "../giochi-engine", version = "0.5.6", default-features = false, features = ["physics-2d"] }
+giochi-engine = { path = "../giochi-engine", version = "0.5.7", default-features = false, features = ["physics-2d"] }
 # Part II of the ABI (3D); frame statistics (part III) come from `giochi-engine`.
 # The 3D crate is the only thing here that
 # links GLES, so a 2D-only consumer of `libgiochi.so` still pulls it in — that is the
 # price of one shared library, and the alternative (a second .so) would make a C program
 # that wants both link two things and keep two versions in step.
-giochi-engine-3d = { path = "../giochi-engine-3d", version = "0.5.6", default-features = false }
+giochi-engine-3d = { path = "../giochi-engine-3d", version = "0.5.7", default-features = false }
 # Part IV of the ABI: networking. Sem feature: o transporte padrao do
 # `giochi-net` tem zero dependencia, que e o que o cross-compile aarch64 exige.
-giochi-net = { path = "../giochi-net", version = "0.5.6" }
+giochi-net = { path = "../giochi-net", version = "0.5.7" }
 log = { workspace = true }
 
 [features]
 # Present so that `default` keeps meaning what it meant when the SDL2 choice was still
 # implied by the dependency: bundled unless the caller says otherwise.
-default = ["sdl2-bundled"]
+default = ["sdl2-bundled", "sdl2-image"]
 sdl2-bundled = ["giochi-engine/sdl2-bundled", "giochi-engine-3d/sdl2-bundled"]
 # System SDL2, for the console image and for cross-compiling without CMake:
 #
 #   cargo build -p giochi-engine-capi --no-default-features --features sdl2-system
+sdl2-image = ["giochi-engine/sdl2-image"]
+# Issue #19 §2.3: ask for the `image` crate decoder instead of SDL2_image.
+pure-rust-codecs = ["giochi-engine/pure-rust-codecs"]
 sdl2-system = ["giochi-engine/sdl2-system", "giochi-engine-3d/sdl2-system"]
 # Partes VIII e IX da ABI: consola e hot reload. Desligadas por omissão porque a consola
 # traz o `egui`; as funções `giochi_console_*`/`giochi_hot_reload_*` existem de qualquer

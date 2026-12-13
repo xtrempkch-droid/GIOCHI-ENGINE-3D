@@ -3,8 +3,8 @@
 **Contract version: `GIOCHI_ABI_VERSION 1` for part I (2D), `2` for part II (3D), `3` for
 part III (frame statistics), `4` for part IV (networking), `5` for part V (2D physics),
 `6` for parts VI–IX (particles, animation, console, hot reload), `7` for the audio buses
-(additive inside part I). Current value: **`7`**.
-**Engine version: `0.5.6`**
+(additive inside part I), `8` for skinning. Current value: **`8`**.
+**Engine version: `0.5.7`**
 **Status: authoritative.** This document is the law of the project. If a Rust type
 cannot be expressed in the C form below, the *type* is redesigned — the contract
 is never relaxed.
@@ -381,7 +381,7 @@ of `PROGRESS.md` that implemented it, kept as history; all of them are implement
 
 ```c
 /* Always available, safe to call before giochi_engine_init. */
-uint32_t    giochi_abi_version(void);      /* == GIOCHI_ABI_VERSION (7 now) */
+uint32_t    giochi_abi_version(void);      /* == GIOCHI_ABI_VERSION (8 now) */
 uint32_t    giochi_engine_version(void);   /* major<<16|minor<<8|patch */
 const char* giochi_get_last_error(void);   /* thread-local, never NULL */
 
@@ -824,9 +824,26 @@ typedef struct GiochiVertex3D {
     float    position[3];   /* model space */
     float    normal[3];     /* normalised on upload; (0,0,0) = derived from triangles */
     float    uv[2];         /* 0.0..=1.0; (0,0) if the mesh has none */
+    uint8_t  joints[4];     /* ABI 8: bone indices, 0..31 */
+    uint8_t  weights[4];    /* ABI 8: 0..255 == 0.0..1.0 */
     uint32_t _reserved[2];
-} GiochiVertex3D;           /* size 40, align 4 */
+} GiochiVertex3D;           /* size 48, align 4 */
 ```
+
+**`weights == {0,0,0,0}` means "not skinned"** (ABI 8). This is the compatibility rule: an
+ABI 7 consumer zeroed the whole struct, and those vertices must render exactly as before
+rather than collapse onto bone 0. The engine uploads no skin buffer when every vertex is
+rigid, so a static mesh pays nothing for the feature.
+
+The size grew from 40 to 48 bytes, which is why `GIOCHI_ABI_VERSION` moved to 8: the array
+stride is part of the contract. No symbol changed, so an ABI 7 binary keeps working against
+an ABI 7 library; only a rebuild sees the new fields.
+
+`giochi_renderer3d_draw_mesh_skinned` takes `const GiochiMat4* bones` with a count of
+`1..=32`. `GiochiMat4` is 16 column-major floats plus a reserved tail and exists in the
+header **only** for this array — the engine still composes the model and the
+view-projection from `GiochiTransform3D` and `GiochiCamera3D` (§11). A glTF bone index above
+31 is rejected by the loader with a message naming the vertex.
 
 Ownership: `giochi_mesh_destroy` and `giochi_shader_destroy` release them. Textures are
 created through `giochi_gl_texture_create` (or `giochi_gl_texture_create_rgba` for
@@ -1013,7 +1030,7 @@ The same type the Rust side calls `WindowConfig`, so there is nothing to keep in
 | Every type this document names is in `giochi.h` | `scripts/gen-header.sh --check`. A type defined here but missing from `cbindgen.toml`'s `include` is silently not emitted; `GiochiDirectionalLight` was, until the third audit |
 | Every function in §10 exists and is exported | `scripts/ffi-smoke.sh` links each one from C. A documented-but-unimplemented function is a link error at the consumer, which is how the missing `giochi_renderer3d_set_light` would have been caught before shipping — and, later, the four `giochi_gl_texture_*` functions this section named before they existed |
 | A textured mesh actually samples the texture | `giochi-engine-3d/tests/textures_3d.rs` reads the framebuffer and requires both halves of a two-colour texture; `c_smoke_3d.c` links and calls the C path |
-| `GiochiVertex3D` is 40 bytes and a mesh built from it uploads | `c_smoke_3d.c` `_Static_assert`-free `sizeof` check plus `giochi_mesh_create`; `rust_ffi_3d.rs::a_mesh_built_from_raw_vertices_is_uploaded` covers the argument rejections |
+| `GiochiVertex3D` is 48 bytes, `weights` all zero means rigid, and a mesh built from it uploads | `c_smoke_3d.c` `_Static_assert`-free `sizeof` check plus `giochi_mesh_create`; `rust_ffi_3d.rs::a_mesh_built_from_raw_vertices_is_uploaded` covers the argument rejections |
 | An OBJ with more than a primitive draws | `giochi-engine-3d/tests/obj_models.rs` generates a torus knot at runtime and reads the framebuffer back |
 
 # Part III — Frame statistics (ABI version 3, phase 18)

@@ -6,6 +6,62 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.7.
+
+## [0.5.7] — 2026-12-13
+
+**ABI C 8.** É o primeiro release que muda o layout de uma struct `#[repr(C)]`
+pública desde a v2: `GiochiVertex3D` cresce de 40 para 48 bytes para carregar dados de
+skinning. Nenhuma assinatura existente mudou; a versão sobe porque o *stride* do array
+faz parte do contrato. `giochi_engine_version()` responde `0x0005_0007`.
+
+### Adicionado — skinning glTF de até 32 ossos (ABI 8, issue #19 §2.2)
+
+**`GiochiVertex3D` cresce de 40 para 48 bytes**: `joints[4]` e `weights[4]` (`u8`) entram
+antes do `_reserved[2]`, que continua. **Pesos todos zero significam "não skinned"** — é
+o que faz um consumidor escrito para a ABI 7, que zerava a struct inteira, continuar a
+desenhar exatamente como antes em vez de colar todos os vértices ao osso 0.
+
+- `mesh::SkinVertex` (8 bytes, `u8x4` + `u8x4`) num **VBO separado**, sem crescer
+  `Vertex`: uma malha estática continua com 32 bytes por vértice e não paga buffer que
+  nunca usa. Atributos 7 (joints) e 8 (weights); os pesos vão normalizados na GPU.
+- `skinned.vert`: `u_bones[32]` e `u_skinned`. O GLSL ES 1.00 não indexa array de
+  uniformes com valor de atributo, portanto `bone_matrix()` percorre o array com limites
+  constantes — e um índice acima de 31 cai no identity em vez de ler fora.
+- `GIOCHI_SHADER_SKINNED` (3) e `giochi_renderer3d_draw_mesh_skinned(engine, mesh,
+  shader, model, camera, color, bones, bone_count)`. O `GiochiMat4` passa a existir no
+  header só para o array de ossos; o motor continua a compor modelo e câmara.
+- `Mesh::from_parts_skinned`, `RenderContext3D::{create_mesh_skinned,
+  create_mesh_parts_skinned, draw_mesh_skinned}`.
+- `gltf_loader` lê `JOINTS_0`/`WEIGHTS_0`, recusa um osso acima do limite com mensagem
+  que nomeia o vértice, e `load_gltf_merged` concatena os dados de skin na mesma ordem dos
+  vértices — uma primitiva sem skin contribui vértices rígidos, para que nenhum influence
+  se desloque para o vértice errado.
+
+**32 ossos** custam 128 vectores de uniforme de vértice; o R35S reporta 4088. O limite é
+conservador para caber também num GLES 2.0 que reporte o mínimo de 128 da especificação.
+
+### Adicionado — `pure-rust-codecs` (issue #19 §2.3)
+
+`giochi-engine` descodifica PNG/JPEG/BMP com o crate `image` em vez de SDL2_image, para um
+sysroot de Buildroot não precisar de `libsdl2-image`:
+
+```bash
+cargo build -p giochi-engine --no-default-features --features sdl2-system,pure-rust-codecs
+```
+
+- `image` está **pinado em `=0.25.9`**: é a última versão cujo MSRV declarado é **1.85**,
+  abaixo do piso de 1.86 do crate. A 0.25.10 declara 1.88 e elevaria o piso — o gate de
+  MSRV passa a verificar esta combinação de features.
+- Um único `render::decode` serve os três caminhos (SDL2_image, `image`, nenhum), com o
+  terceiro a devolver erro nomeando as features em vez de falhar a compilar.
+  `sdl2-image` ganha quando os dois estão ligados, porque features do cargo são aditivas e
+  dois builds do mesmo conjunto têm de ser idênticos.
+- `sdl2/image` deixou de ser incondicional no workspace; cada crate o liga pela feature
+  `sdl2-image`, que está no `default` de todos — nada muda para quem não pede nada.
+- `giochi-engine-3d` mantém SDL2_image: o carregador de texturas 3D usa-o e portá-lo não
+  fazia parte do item. O gate de MSRV cobre a combinação.
+
 ### Adicionado — sub-malhas num único `GpuMesh` (issue #19 §2.2)
 
 O item da issue que é explicitamente ABI-neutro. `Mesh::from_parts` funde a geometria de

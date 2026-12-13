@@ -62,6 +62,44 @@ A tag, essa, aponta para `7bd65ae`. O release foi refeito **a partir da tag**, c
 arquivo de código-fonte com `SHA256SUMS`. Uma tag `v0.5.3.1` é recusada pelo mesmo gate — a
 versão do workspace tem três componentes.
 
+## Issue #19 — ABI 8 (skinning) e `pure-rust-codecs`
+
+Decidido pelo dono em 2026-12-13: ABI v8 com `joints[4]`/`weights[4]` explícitos, e a
+feature de codecs feita já em vez de esperar.
+
+### Skinning (ABI 8)
+
+`GiochiVertex3D` cresce de 40 para 48 bytes; o `_reserved[2]` continua. **Pesos todos
+zero = não skinned** é a regra que mantém compatibilidade: um consumidor ABI 7 que zerava
+a struct inteira desenha exatamente como antes, e o motor nem aloca o buffer de skin nesse
+caso.
+
+Medido: `sizeof(GiochiVertex3D) == 48` no `c_smoke_3d`; `c_smoke_3d` desenha com
+`GIOCHI_SHADER_SKINNED` e dois ossos identity; `abi 8` no `ffi-smoke` (C e Python).
+
+Desenho: `SkinVertex` (8 bytes) num VBO separado, atributos 7/8, `u8x4` normalizado para
+os pesos. `skinned.vert` usa `u_bones[32]` e `u_skinned`; o GLSL ES 1.00 não indexa array
+de uniformes com valor de atributo, por isso `bone_matrix()` percorre o array com limites
+constantes e um índice acima de 31 cai no identity.
+
+O limite de 32 ossos custa 128 vectores de uniforme de vértice; o R35S reporta 4088.
+
+### `pure-rust-codecs`
+
+O bloqueio que eu tinha descrito era da `image` 0.25.10 (MSRV 1.88). A **0.25.9 declara
+1.85**, abaixo do piso de 1.86 do crate — o pin é `=0.25.9` e o gate de MSRV passou a
+verificar a combinação.
+
+Um só `render::decode` serve os três caminhos: SDL2_image (padrão), `image`, ou nenhum
+(erro que nomeia as features). `sdl2/image` deixou de ser incondicional no workspace e
+passou a feature `sdl2-image`, presente no `default` de todos os crates — nada muda para
+quem não pede nada.
+
+`giochi-engine-3d` mantém SDL2_image: o carregador de texturas 3D usa-o e portá-lo não faz
+parte deste item. Verificado: `cargo build -p giochi-engine --no-default-features
+--features sdl2-bundled,pure-rust-codecs` compila e os testes de decodificação (incluindo
+um BMP real) passam nos dois caminhos.
+
 ## Publicado no crates.io — 2026-12-13
 
 `giochi-engine` e `giochi-engine-3d` **0.5.6** estão no registry (HTTP 200 nas duas,

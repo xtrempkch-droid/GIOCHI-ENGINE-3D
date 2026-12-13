@@ -9,16 +9,19 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-giochi-engine = { path = "../giochi-engine", version = "0.5.6", default-features = false }
-giochi-engine-lua = { path = "../giochi-engine-lua", version = "0.5.6", default-features = false }
+giochi-engine = { path = "../giochi-engine", version = "0.5.7", default-features = false }
+giochi-engine-lua = { path = "../giochi-engine-lua", version = "0.5.7", default-features = false }
 env_logger = { workspace = true }
 log = { workspace = true }
 
 [features]
 # O binário é o que `scripts/build-aarch64.sh` compila, então ele também precisa
 # conseguir escolher o SDL2: `--no-default-features --features sdl2-system`.
-default = ["sdl2-bundled"]
+default = ["sdl2-bundled", "sdl2-image"]
 sdl2-bundled = ["giochi-engine/sdl2-bundled", "giochi-engine-lua/sdl2-bundled"]
+sdl2-image = ["giochi-engine/sdl2-image", "giochi-engine-lua/sdl2-image"]
+# Issue #19 §2.3: ask for the `image` crate decoder instead of SDL2_image.
+pure-rust-codecs = ["giochi-engine/pure-rust-codecs", "giochi-engine-lua/pure-rust-codecs"]
 sdl2-system = ["giochi-engine/sdl2-system", "giochi-engine-lua/sdl2-system"]
 # Encaminha a feature de profiling do core para que o exemplo possa usá-la.
 profiling = ["giochi-engine/profiling"]

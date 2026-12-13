@@ -7,6 +7,7 @@
 pub mod atlas;
 pub mod batch;
 pub mod camera;
+mod decode;
 pub mod renderer;
 pub mod sprite;
 pub mod texture;

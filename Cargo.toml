@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.6"
+version = "0.5.7"
 edition = "2021"
 # Verified floor, and deliberately not one number for the whole workspace.
 #
@@ -52,7 +52,16 @@ readme = "README.md"
 # (Buildroot, com KMSDRM) e compilar do código-fonte exigiria cmake e uma segunda
 # cópia no rootfs. Cada crate escolhe com a feature `sdl2-system`. O padrão
 # continua sendo `bundled`, então quem não pede nada não muda de comportamento.
-sdl2 = { version = "0.38", default-features = false, features = ["image", "mixer", "ttf", "unsafe_textures"] }
+# `image` is **not** in this list since issue #19 §2.3: `sdl2/image` is a feature each
+# crate forwards (`sdl2-image`), so a build with `pure-rust-codecs` can leave SDL2_image
+# out of the sysroot entirely. `mixer` and `ttf` stay: there is no pure-Rust replacement
+# for them in this engine, and TTF is not used by any crate here but the editor.
+sdl2 = { version = "0.38", default-features = false, features = ["mixer", "ttf", "unsafe_textures"] }
+# Issue #19 §2.3, `pure-rust-codecs`. Pinned to the last release whose declared MSRV is
+# **1.85**, below the engine's 1.86 floor: 0.25.10 declares 1.88 and would raise it
+# (ADR-046). `default-features = false` keeps the C-backed codecs (webp, tiff, avif) out;
+# PNG, JPEG and BMP are pure Rust already. Bump with `scripts/check-msrv.sh` looking.
+image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg", "bmp"] }
 glam = "0.34"
 # Salto C: the game binary, not the engine. `anyhow` was removed as dead in the 0.5.1
 # audit because nothing in the workspace used it; `giochi-racer` is a consumer whose

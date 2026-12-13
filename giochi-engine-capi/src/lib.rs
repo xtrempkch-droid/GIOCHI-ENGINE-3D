@@ -86,7 +86,7 @@ pub use abi_types::{
     GIOCHI_ERROR_INVALID_HANDLE, GIOCHI_ERROR_NETWORK, GIOCHI_ERROR_NOT_INITIALIZED,
     GIOCHI_ERROR_OK, GIOCHI_ERROR_PLATFORM, GIOCHI_ERROR_RENDER, GIOCHI_ERROR_SCENE,
     GIOCHI_ERROR_UNSUPPORTED, GIOCHI_MAX_ASSET_SIZE, GIOCHI_NET_AGUARDE, GIOCHI_SHADER_FLAT,
-    GIOCHI_SHADER_PHONG, GIOCHI_SHADER_TEXTURED,
+    GIOCHI_SHADER_PHONG, GIOCHI_SHADER_SKINNED, GIOCHI_SHADER_TEXTURED,
 };
 pub use animation::{
     giochi_animator_create, giochi_animator_current_frame, giochi_animator_destroy,
@@ -125,11 +125,11 @@ pub use lib3d::{
     giochi_gl_texture_create, giochi_gl_texture_create_rgba, giochi_gl_texture_destroy,
     giochi_gl_texture_height, giochi_gl_texture_width, giochi_mesh_create, giochi_mesh_create_cube,
     giochi_mesh_destroy, giochi_mesh_load_obj, giochi_renderer3d_clear,
-    giochi_renderer3d_draw_mesh, giochi_renderer3d_draw_mesh_textured, giochi_renderer3d_set_bloom,
-    giochi_renderer3d_set_fog, giochi_renderer3d_set_frustum_culling, giochi_renderer3d_set_light,
-    giochi_shader_builtin, giochi_shader_destroy, giochi_shader_load,
-    giochi_transform3d_from_translation, giochi_transform3d_identity, GiochiEngine3D,
-    GiochiVertex3D,
+    giochi_renderer3d_draw_mesh, giochi_renderer3d_draw_mesh_skinned,
+    giochi_renderer3d_draw_mesh_textured, giochi_renderer3d_set_bloom, giochi_renderer3d_set_fog,
+    giochi_renderer3d_set_frustum_culling, giochi_renderer3d_set_light, giochi_shader_builtin,
+    giochi_shader_destroy, giochi_shader_load, giochi_transform3d_from_translation,
+    giochi_transform3d_identity, GiochiEngine3D, GiochiVertex3D,
 };
 pub use net::{
     giochi_net_broadcast, giochi_net_client_join, giochi_net_destroy, giochi_net_host_create,
@@ -183,7 +183,7 @@ mod tests {
     fn abi_version_matches_contract() {
         // The number `docs/C_ABI_CONTRACT.md` names as the current part. Bump it with
         // the contract, never to make a test pass.
-        assert_eq!(GIOCHI_ABI_VERSION, 7);
+        assert_eq!(GIOCHI_ABI_VERSION, 8);
         assert_eq!(giochi_abi_version(), GIOCHI_ABI_VERSION);
     }
 

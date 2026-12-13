@@ -24,6 +24,15 @@ pub const ATTRIB_NORMAL: u32 = 1;
 /// Attribute slot for `a_uv`.
 pub const ATTRIB_UV: u32 = 2;
 
+/// First of the two slots carrying per-vertex skin data (`u8x4`, normalised).
+///
+/// Deliberately above the instanced matrix slots 3..6, so a skinned mesh and an instanced
+/// mesh cannot collide on a slot even if a future pass tries to combine them.
+pub const ATTRIB_JOINTS: u32 = 7;
+
+/// Second skin slot: the four influence weights.
+pub const ATTRIB_WEIGHTS: u32 = 8;
+
 /// First of the four attribute slots that carry a per-instance matrix.
 ///
 /// Slots 3, 4, 5 and 6 are the columns of one `mat4`. They live in the same fixed
@@ -239,6 +248,29 @@ impl Program {
                 gl.uniform_matrix_4_f32_slice(Some(&location), false, &columns);
             }
             self.retain(name, RetainedUniform::Matrix(columns));
+        }
+    }
+
+    /// Uploads an array of `mat4`, as `name[N]`.
+    ///
+    /// GLES 2.0 takes the whole array in one `glUniformMatrix4fv` with a count, which is
+    /// the only way to fill a `uniform mat4 name[N]`; per-element locations
+    /// (`name[0]`, `name[1]`, …) are a desktop-GL convenience this driver may not offer.
+    pub fn set_mat4_array(&self, gl: &glow::Context, name: &str, values: &[Mat4]) {
+        if values.is_empty() {
+            return;
+        }
+        if let Some(location) = self.location(gl, name) {
+            let mut columns = Vec::with_capacity(values.len() * 16);
+            for value in values {
+                columns.extend_from_slice(&value.to_cols_array());
+            }
+            // SAFETY: `columns.len()` is a whole number of matrices, column-major, and
+            // the uniform was declared with room for them; a shorter array than the
+            // shader declares leaves the rest at zero, not undefined.
+            unsafe {
+                gl.uniform_matrix_4_f32_slice(Some(&location), false, &columns);
+            }
         }
     }
 

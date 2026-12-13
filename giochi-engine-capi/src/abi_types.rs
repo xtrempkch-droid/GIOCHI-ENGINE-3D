@@ -44,7 +44,7 @@ const _: () = assert!(ENGINE_TITLE_CAPACITY == 64);
 ///   header declaration touched. It still bumps, because a version 6 consumer built
 ///   against this header would fail to link against a version 6 library, and "accept
 ///   the version you were built for" is the whole promise.
-pub const GIOCHI_ABI_VERSION: u32 = 7;
+pub const GIOCHI_ABI_VERSION: u32 = 8;
 
 /// Largest asset the loader accepts, in bytes (64 MiB).
 pub const GIOCHI_MAX_ASSET_SIZE: usize = 64 * 1024 * 1024;
@@ -59,6 +59,9 @@ pub const GIOCHI_SHADER_TEXTURED: i32 = 1;
 /// Directional Blinn-Phong. Reads the engine's light, set with
 /// `giochi_renderer3d_set_light` (part II §10.6).
 pub const GIOCHI_SHADER_PHONG: i32 = 2;
+/// `GIOCHI_SHADER_PHONG` with linear-blend skinning, 32 bones and four influences per
+/// vertex. ABI 8. A mesh without skin data drawn with it renders exactly as `PHONG`.
+pub const GIOCHI_SHADER_SKINNED: i32 = 3;
 
 // The numeric error codes are part of the ABI and must never be renumbered
 // (`docs/C_ABI_CONTRACT.md` §4). They are written as literals so `cbindgen` can put

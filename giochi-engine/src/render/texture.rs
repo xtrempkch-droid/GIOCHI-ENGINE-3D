@@ -2,9 +2,11 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+// Only the SDL2_image probe needs it; the `image` path initialises nothing.
+#[cfg(feature = "sdl2-image")]
 use std::sync::OnceLock;
 
-use sdl2::image::LoadTexture;
+use sdl2::pixels::PixelFormatEnum;
 use sdl2::render::{BlendMode, Texture, TextureCreator};
 use sdl2::video::WindowContext;
 
@@ -126,10 +128,20 @@ impl TextureRegistry {
 
     /// Decodes `path` into a texture, without registering it.
     fn load_texture_file(&self, path: &str) -> Result<Texture, GiochiError> {
+        // One decoder for every build: `decode` picks SDL2_image, the `image` crate or a
+        // stub at compile time (issue #19 §2.3), so this function has no `cfg` of its own.
+        let image = crate::render::decode::decode_rgba_file(path)?;
         let mut texture = self
             .creator
-            .load_texture(path)
-            .map_err(|err| GiochiError::Asset(format!("failed to load texture '{path}': {err}")))?;
+            .create_texture_static(PixelFormatEnum::RGBA32, image.width, image.height)
+            .map_err(|err| {
+                GiochiError::Asset(format!("failed to create texture for '{path}': {err}"))
+            })?;
+        texture
+            .update(None, &image.pixels, image.pitch())
+            .map_err(|err| {
+                GiochiError::Asset(format!("failed to upload texture '{path}': {err}"))
+            })?;
 
         // Blend mode is set before the texture is wrapped in an `Rc`, because
         // `Rc` grants shared access only.
@@ -233,9 +245,18 @@ impl TextureRegistry {
             return Err(GiochiError::InvalidArgument("image buffer is empty"));
         }
 
-        let mut texture = self.creator.load_texture_bytes(bytes).map_err(|err| {
-            GiochiError::Asset(format!("failed to decode texture from memory: {err}"))
-        })?;
+        let image = crate::render::decode::decode_rgba(bytes)?;
+        let mut texture = self
+            .creator
+            .create_texture_static(PixelFormatEnum::RGBA32, image.width, image.height)
+            .map_err(|err| {
+                GiochiError::Asset(format!("failed to create texture from memory: {err}"))
+            })?;
+        texture
+            .update(None, &image.pixels, image.pitch())
+            .map_err(|err| {
+                GiochiError::Asset(format!("failed to upload texture from memory: {err}"))
+            })?;
         texture.set_blend_mode(BlendMode::Blend);
 
         Ok(self.registry.insert(texture))
@@ -381,6 +402,7 @@ fn rgba_buffer_len(width: u32, height: u32) -> Option<usize> {
 /// is then probed on its own, which is the only way to learn what this build
 /// actually has. Measured on a Rockchip PX30 (Buildroot 2024.02) whose
 /// `libSDL2_image` links only `libSDL2`/`libm`/`libc`.
+#[cfg(feature = "sdl2-image")]
 fn ensure_image_subsystem() {
     static INIT: OnceLock<bool> = OnceLock::new();
 
@@ -420,6 +442,12 @@ fn ensure_image_subsystem() {
         log::warn!("SDL_image is unavailable; texture loading from files will fail");
     }
 }
+
+/// The `image` crate sniffs the format from the bytes, so a build that uses it needs no
+/// subsystem initialisation at all — this exists so the call site is the same for both
+/// backends.
+#[cfg(not(feature = "sdl2-image"))]
+fn ensure_image_subsystem() {}
 
 #[cfg(test)]
 mod tests {

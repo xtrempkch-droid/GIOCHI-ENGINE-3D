@@ -14,17 +14,24 @@
 
 use glow::HasContext;
 
+use super::skin::SkinVertex;
 use super::Vertex;
 use crate::context::InstancingBackend;
 use crate::error::{Error3D, Result3D};
 use crate::math3d::BoundingSphere;
-use crate::shader::{Program, ATTRIB_INSTANCE_MODEL, ATTRIB_NORMAL, ATTRIB_POSITION, ATTRIB_UV};
+use crate::shader::{
+    Program, ATTRIB_INSTANCE_MODEL, ATTRIB_JOINTS, ATTRIB_NORMAL, ATTRIB_POSITION, ATTRIB_UV,
+    ATTRIB_WEIGHTS,
+};
 
 /// Bytes per instance matrix: four `vec4` columns, which is one `Mat4`.
 pub const INSTANCE_STRIDE: i32 = 16 * core::mem::size_of::<f32>() as i32;
 
 /// Bytes per vertex, used as the attribute stride.
 const STRIDE: i32 = core::mem::size_of::<Vertex>() as i32;
+
+/// Bytes per skin entry, used as the skin attributes' stride.
+const SKIN_STRIDE: i32 = core::mem::size_of::<SkinVertex>() as i32;
 
 /// Forces the no-VAO path when set to `1`.
 ///
@@ -93,6 +100,11 @@ pub struct Mesh {
     /// one slice covering the whole buffer, which is what keeps
     /// `from_vertices_indices` backwards compatible.
     submeshes: Vec<SubMesh>,
+    /// Per-vertex skin data, present only for a mesh built with it.
+    ///
+    /// A separate buffer rather than more fields in [`Vertex`]: a static mesh pays
+    /// nothing, and the vertex stride every existing shader assumes stays 32 bytes.
+    skin: Option<glow::Buffer>,
 }
 
 /// Concatenates the parts and computes the [`SubMesh`] slices.
@@ -201,7 +213,34 @@ impl Mesh {
     /// `GL_OES_element_index_uint` is limited to 16-bit indices, and a silent truncation
     /// is a wrong mesh rather than an error.
     pub fn from_parts(gl: &glow::Context, parts: &[MeshPart<'_>]) -> Result3D<Self> {
+        Self::from_parts_skinned(gl, parts, None)
+    }
+
+    /// [`Self::from_parts`] with per-vertex skin data.
+    ///
+    /// `skin` must have one entry per merged vertex, in the same order the parts are
+    /// concatenated. `None` is exactly [`Self::from_parts`].
+    ///
+    /// # Errors
+    ///
+    /// Everything [`Self::from_parts`] rejects, plus a `skin` length that does not match
+    /// the merged vertex count — a mismatch would shift every influence onto the wrong
+    /// vertex, which looks like a mesh that twitches rather than like a bug.
+    pub fn from_parts_skinned(
+        gl: &glow::Context,
+        parts: &[MeshPart<'_>],
+        skin: Option<&[SkinVertex]>,
+    ) -> Result3D<Self> {
         let (vertices, indices, submeshes) = merge_parts(parts)?;
+        if let Some(skin) = skin {
+            if skin.len() != vertices.len() {
+                return Err(Error3D::InvalidArgument(format!(
+                    "skin data has {} entries for {} vertices",
+                    skin.len(),
+                    vertices.len()
+                )));
+            }
+        }
 
         // SAFETY: every call below is GLES 2.0 (buffers always, VAO optionally). The
 
@@ -232,6 +271,27 @@ impl Mesh {
                 glow::STATIC_DRAW,
             );
 
+            let skin_vbo = match skin {
+                Some(skin) => {
+                    let buffer = match gl.create_buffer() {
+                        Ok(buffer) => buffer,
+                        Err(err) => {
+                            gl.delete_buffer(vbo);
+                            gl.delete_buffer(ebo);
+                            return Err(Error3D::GlObject(format!("glGenBuffers (skin): {err}")));
+                        }
+                    };
+                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
+                    gl.buffer_data_u8_slice(
+                        glow::ARRAY_BUFFER,
+                        bytemuck::cast_slice(skin),
+                        glow::STATIC_DRAW,
+                    );
+                    Some(buffer)
+                }
+                None => None,
+            };
+
             let bounds =
                 BoundingSphere::from_positions(vertices.iter().map(|vertex| vertex.position))
                     .unwrap_or_else(|| BoundingSphere::new(crate::math3d::Vec3::ZERO, 0.0));
@@ -244,6 +304,7 @@ impl Mesh {
                 vertex_count: vertices.len() as i32,
                 bounds,
                 submeshes,
+                skin: skin_vbo,
             };
 
             // Optional: GLES 3.0 core, or the OES extension. A driver may have neither.
@@ -259,6 +320,9 @@ impl Mesh {
                     gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
                     gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
                     mesh.specify_attributes(gl);
+                    // The skin buffer is fixed per mesh, so it belongs inside the VAO as
+                    // much as the position buffer does.
+                    mesh.specify_skin_attributes(gl);
                     gl.bind_vertex_array(None);
                     mesh.vao = Some(vao);
                 }
@@ -299,6 +363,52 @@ impl Mesh {
         gl.vertex_attrib_pointer_f32(ATTRIB_UV, 2, glow::FLOAT, false, STRIDE, 24);
     }
 
+    /// Points the two skin slots at the skin VBO, when the mesh has one.
+    ///
+    /// `u8x4` with `normalized = true` is what makes `255` a weight of `1.0` on the GPU
+    /// without a shader conversion. `glow`'s `vertex_attrib_pointer_f32` takes the GL type
+    /// as an argument despite its name, so the unsigned-byte form goes through the same
+    /// call as the float attributes.
+    ///
+    /// # Safety
+    ///
+    /// The caller must have the skin VBO bound to `GL_ARRAY_BUFFER`.
+    unsafe fn specify_skin_attributes(&self, gl: &glow::Context) {
+        let Some(skin) = self.skin else {
+            return;
+        };
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(skin));
+
+        gl.enable_vertex_attrib_array(ATTRIB_JOINTS);
+        gl.vertex_attrib_pointer_f32(ATTRIB_JOINTS, 4, glow::UNSIGNED_BYTE, false, SKIN_STRIDE, 0);
+
+        gl.enable_vertex_attrib_array(ATTRIB_WEIGHTS);
+        gl.vertex_attrib_pointer_f32(ATTRIB_WEIGHTS, 4, glow::UNSIGNED_BYTE, true, SKIN_STRIDE, 4);
+    }
+
+    /// Enables or disables the skin attributes for a draw.
+    ///
+    /// Disabling matters as much as enabling: a program that does not declare `a_joints`
+    /// must not be handed them, and leaving them enabled leaks the state into the next
+    /// mesh's draw.
+    fn bind_skin_attributes(&self, gl: &glow::Context) {
+        if self.skin.is_some() {
+            // SAFETY: the VBO is this mesh's, and the draw path binds it.
+            unsafe { self.specify_skin_attributes(gl) };
+        } else {
+            // SAFETY: core GLES 2.0 attribute state.
+            unsafe {
+                gl.disable_vertex_attrib_array(ATTRIB_JOINTS);
+                gl.disable_vertex_attrib_array(ATTRIB_WEIGHTS);
+            }
+        }
+    }
+
+    /// `true` when the mesh carries per-vertex skin data.
+    pub fn has_skin(&self) -> bool {
+        self.skin.is_some()
+    }
+
     /// Draws the mesh as triangles.
     ///
     /// The program is unused in this signature on purpose: attribute slots are fixed,
@@ -315,6 +425,7 @@ impl Mesh {
                     gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
                     gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ebo));
                     self.specify_attributes(gl);
+                    self.bind_skin_attributes(gl);
                 }
             }
 
@@ -347,6 +458,7 @@ impl Mesh {
                     gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
                     gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ebo));
                     self.specify_attributes(gl);
+                    self.bind_skin_attributes(gl);
                 }
             }
 
@@ -481,6 +593,9 @@ impl Mesh {
             }
             gl.delete_buffer(self.vbo);
             gl.delete_buffer(self.ebo);
+            if let Some(skin) = self.skin {
+                gl.delete_buffer(skin);
+            }
         }
     }
 }

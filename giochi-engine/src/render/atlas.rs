@@ -21,10 +21,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use sdl2::image::LoadSurface;
-use sdl2::pixels::PixelFormatEnum;
-use sdl2::surface::Surface;
-
 use crate::error::GiochiError;
 use crate::math::Rect;
 use crate::render::renderer::RenderContext;
@@ -365,38 +361,14 @@ fn rgba_buffer_len(width: u32, height: u32) -> Option<usize> {
 
 /// Loads and converts one image to RGBA8.
 fn read_rgba(path: &str) -> Result<RgbaImage, GiochiError> {
-    let surface = Surface::from_file(path)
-        .map_err(|err| GiochiError::Asset(format!("failed to load atlas image '{path}': {err}")))?;
-    let surface = surface
-        .convert_format(PixelFormatEnum::RGBA32)
-        .map_err(|err| {
-            GiochiError::Asset(format!("failed to convert atlas image '{path}': {err}"))
-        })?;
-
-    let width = surface.width();
-    let height = surface.height();
-    if width == 0 || height == 0 {
-        return Err(GiochiError::Asset(format!(
-            "atlas image '{path}' has no pixels"
-        )));
-    }
-    let pitch = surface.pitch() as usize;
-    let bytes = surface
-        .without_lock()
-        .ok_or_else(|| GiochiError::Asset(format!("atlas image '{path}' is locked")))?;
-
-    let mut pixels = vec![0u8; width as usize * height as usize * 4];
-    for row in 0..height as usize {
-        let source = row * pitch;
-        let target = row * width as usize * 4;
-        pixels[target..target + width as usize * 4]
-            .copy_from_slice(&bytes[source..source + width as usize * 4]);
-    }
-
+    let image = crate::render::decode::decode_rgba_file(path)?;
+    // The decoder already converts to tight RGBA8: the SDL2 path does it with
+    // `convert_format(RGBA32)` and the `image` path with `to_rgba8`, so the row-by-row
+    // repack this function used to do is no longer needed.
     Ok(RgbaImage {
-        width,
-        height,
-        pixels,
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels,
     })
 }
 

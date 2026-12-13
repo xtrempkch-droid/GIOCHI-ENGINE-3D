@@ -209,7 +209,18 @@ int main(void)
         }
         static const uint32_t tetra[12] = {0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2};
 
-        CHECK(sizeof(GiochiVertex3D) == 40);
+        /* ABI 8: the struct grew from 40 to 48 bytes to carry skin data. The stride is
+         * part of the contract, which is why the number moved. */
+        CHECK(sizeof(GiochiVertex3D) == 48);
+
+        /* The zeroed struct above is the ABI 7 shape, and it must still draw: all-zero
+         * weights mean "not skinned", not "glued to bone 0". */
+        for (int v = 0; v < 4; v++) {
+            for (int i = 0; i < 4; i++) {
+                CHECK(verts[v].joints[i] == 0);
+                CHECK(verts[v].weights[i] == 0);
+            }
+        }
 
         uint64_t procedural = 0;
         CHECK_CODE(giochi_mesh_create(verts, 4, tetra, 12, &procedural), GIOCHI_ERROR_OK);
@@ -389,6 +400,44 @@ int main(void)
         CHECK_OK(giochi_renderer3d_draw_mesh(engine, cube, shader, &model, &camera,
                                              cube_color));
         CHECK_OK(giochi_engine3d_end_frame(engine));
+    }
+
+    /* ---- ABI 8: skinning ------------------------------------------------- */
+    {
+        uint64_t skinned_shader = 0;
+        CHECK_OK(giochi_shader_builtin(GIOCHI_SHADER_SKINNED, &skinned_shader));
+        CHECK(skinned_shader != 0);
+
+        /* Two bones, both the identity. `GiochiMat4` is `data[16]` column-major plus a
+         * reserved tail; the identity is 1.0 on the diagonal. */
+        GiochiMat4 bones[2];
+        memset(bones, 0, sizeof bones);
+        for (int b = 0; b < 2; b++) {
+            bones[b].data[0] = 1.0f;
+            bones[b].data[5] = 1.0f;
+            bones[b].data[10] = 1.0f;
+            bones[b].data[15] = 1.0f;
+        }
+
+        /* The cube carries no skin buffer: `u_skinned` is 0 and the shader falls back to
+         * the model matrix. It must draw, not fail -- mixing rigid and skinned geometry
+         * in one scene is the case this guarantees. */
+        CHECK_OK(giochi_engine3d_begin_frame(engine));
+        CHECK_OK(giochi_renderer3d_clear(engine, background));
+        CHECK_OK(giochi_renderer3d_draw_mesh_skinned(engine, cube, skinned_shader, &model,
+                                                     &camera, cube_color, bones, 2));
+        CHECK_OK(giochi_engine3d_end_frame(engine));
+
+        /* Argument checks name the problem and write nothing. */
+        CHECK_CODE(giochi_renderer3d_draw_mesh_skinned(engine, cube, skinned_shader, &model,
+                                                       &camera, cube_color, NULL, 2),
+                   GIOCHI_ERROR_INVALID_ARGUMENT);
+        CHECK_CODE(giochi_renderer3d_draw_mesh_skinned(engine, cube, skinned_shader, &model,
+                                                       &camera, cube_color, bones, 0),
+                   GIOCHI_ERROR_INVALID_ARGUMENT);
+        CHECK_CODE(giochi_renderer3d_draw_mesh_skinned(engine, cube, skinned_shader, &model,
+                                                       &camera, cube_color, bones, 33),
+                   GIOCHI_ERROR_INVALID_ARGUMENT);
     }
 
     CHECK_CODE(giochi_renderer3d_draw_mesh(engine, cube, shader, NULL, &camera, cube_color),

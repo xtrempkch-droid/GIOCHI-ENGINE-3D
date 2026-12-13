@@ -12,13 +12,16 @@ readme.workspace = true
 [dependencies]
 # Same forwarding as the 3D crate: the SDL2 choice belongs to the caller, and an
 # implicit default here would win the feature union for every Lua host.
-giochi-engine = { path = "../giochi-engine", version = "0.5.6", default-features = false }
+giochi-engine = { path = "../giochi-engine", version = "0.5.7", default-features = false }
 mlua = { workspace = true }
 log = { workspace = true }
 
 [features]
-default = ["sdl2-bundled"]
+default = ["sdl2-bundled", "sdl2-image"]
 sdl2-bundled = ["giochi-engine/sdl2-bundled"]
+sdl2-image = ["giochi-engine/sdl2-image"]
+# Issue #19 §2.3: ask for the `image` crate decoder instead of SDL2_image.
+pure-rust-codecs = ["giochi-engine/pure-rust-codecs"]
 sdl2-system = ["giochi-engine/sdl2-system"]
 # Fase 19: reinicia a VM quando o script muda no disco. Encaminha para o watcher do
 # core (`notify`); sem a feature, `watch_script` é um no-op e o script roda igual.
