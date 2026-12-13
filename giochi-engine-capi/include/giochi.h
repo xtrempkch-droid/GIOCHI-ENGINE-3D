@@ -2346,7 +2346,7 @@ uint32_t giochi_abi_version(void);
 
 // Returns the engine version packed as `major << 16 | minor << 8 | patch`.
 //
-// For version `0.5.7` this returns `0x0005_0007`.
+// For version `0.5.8` this returns `0x0005_0008`.
 //
 // # C ABI
 //

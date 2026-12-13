@@ -6,9 +6,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.7.
+Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.8.
 
-## [0.5.7] — 2026-12-13
+## [0.5.8] — 2026-12-13
+
+A 0.5.7 foi publicada como release de binários, mas o crate não pôde ser publicado: o
+commit da tag continha um ficheiro vazio acidental (`giochi-engine/src/utils*`, criado por
+um `touch` com glob) e o `cargo package` recusa nomes com `*`. O ficheiro foi removido em
+`bc907ad`; como o conteúdo do crate tem de bater com a tag, a versão sobe em vez de mover
+uma tag publicada. Nada mais muda em relação à 0.5.7.
 
 **ABI C 8.** É o primeiro release que muda o layout de uma struct `#[repr(C)]`
 pública desde a v2: `GiochiVertex3D` cresce de 40 para 48 bytes para carregar dados de

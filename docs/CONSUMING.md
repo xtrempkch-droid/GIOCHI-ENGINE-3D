@@ -15,16 +15,16 @@ The archive contains a **standalone workspace** with only `giochi-engine` and
 `giochi-engine-3d`, so a path dependency works outside this repository:
 
 ```bash
-curl -LO https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D/releases/download/v0.5.7/giochi-engine-0.5.7-source.tar.gz
-curl -LO https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D/releases/download/v0.5.7/SHA256SUMS
+curl -LO https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D/releases/download/v0.5.8/giochi-engine-0.5.8-source.tar.gz
+curl -LO https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D/releases/download/v0.5.8/SHA256SUMS
 sha256sum -c SHA256SUMS
-tar -xzf giochi-engine-0.5.7-source.tar.gz -C vendor/
+tar -xzf giochi-engine-0.5.8-source.tar.gz -C vendor/
 ```
 
 ```toml
 # Cargo.toml of the consumer
 [dependencies]
-giochi-engine-3d = { path = "vendor/giochi-engine-0.5.7-source/giochi-engine-3d",
+giochi-engine-3d = { path = "vendor/giochi-engine-0.5.8-source/giochi-engine-3d",
                      default-features = false, features = ["sdl2-system"] }
 ```
 
@@ -46,7 +46,7 @@ this works and is verified (`cargo check` against a tagged local repository):
 ```toml
 [dependencies]
 giochi-engine-3d = { git = "https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D",
-                     tag = "v0.5.7",
+                     tag = "v0.5.8",
                      default-features = false, features = ["sdl2-system"] }
 ```
 
@@ -56,11 +56,11 @@ needs network the first time; option B avoids both.
 
 ## Option A — registry
 
-**Published since 2026-12-13.** `giochi-engine` and `giochi-engine-3d` are at 0.5.7:
+**Published since 2026-12-13.** `giochi-engine` and `giochi-engine-3d` are at 0.5.8:
 
 ```toml
 [dependencies]
-giochi-engine-3d = { version = "0.5.7", default-features = false, features = ["sdl2-system"] }
+giochi-engine-3d = { version = "0.5.8", default-features = false, features = ["sdl2-system"] }
 ```
 
 Verified with an external project that has no path or git dependency: `cargo run` from
@@ -254,7 +254,7 @@ renders at 480×360.
 
 ```bash
 sha256sum -c SHA256SUMS                       # bytes match the release
-tar -tzf giochi-engine-0.5.7-source.tar.gz | head
+tar -tzf giochi-engine-0.5.8-source.tar.gz | head
 # and, before trusting it in a product build:
 cargo check -p giochi-engine-3d --no-default-features --features sdl2-system
 ```
