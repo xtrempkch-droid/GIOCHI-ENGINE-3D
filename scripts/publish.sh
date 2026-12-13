@@ -237,8 +237,13 @@ for layer in "${layers[@]}"; do
         else
             # A dependency that is not on the registry yet is expected, not broken: the
             # same crate passes once its layer is published. Anything else is a defect.
-            if grep -q 'no matching package named' <<<"$output"; then
-                missing="$(grep -oE 'no matching package named .*' <<<"$output" | head -1)"
+            # Two shapes, one meaning: the dependency is not on the registry yet.
+            #   first publish:  "no matching package named `x` found"
+            #   later version:  "failed to select a version for the requirement `x = "^0.5.7"`"
+            # A new version of an already-published crate hits the second, which was
+            # measured on 2026-12-13 publishing 0.5.7 straight after 0.5.6.
+            if grep -qE 'no matching package named|failed to select a version for the requirement' <<<"$output"; then
+                missing="$(grep -oE 'no matching package named .*|failed to select a version for the requirement .*' <<<"$output" | head -1)"
                 echo "  blocked  $missing is not on crates.io yet (publish the earlier layer first)"
                 blocked=$((blocked + 1))
             else
