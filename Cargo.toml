@@ -33,7 +33,12 @@ edition = "2021"
 rust-version = "1.88"
 license = "MIT"
 authors = ["GIOCHI-SYSTEM contributors"]
-repository = "https://github.com/xtrempkch-droid/GIOCHI-SYSTEM"
+# This repository, not GIOCHI-SYSTEM: the `authors` label is adopted from the rules
+# there, but the code published from this tree lives here. A crate published with the
+# wrong `repository` sends every crates.io/docs.rs link, and every "edit this crate"
+# link, to a project that does not contain it. `scripts/check-registry.sh` reports the
+# value it would publish.
+repository = "https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D"
 
 [workspace.dependencies]
 # `unsafe_textures` drops the lifetime from `sdl2::render::Texture`, which is what

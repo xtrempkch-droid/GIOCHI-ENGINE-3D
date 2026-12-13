@@ -6,7 +6,45 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.4.
+### Corrigido — o `403` do crates.io era um falso sinal, e o metadado apontava para o repo errado
+
+A issue #23 citava `curl https://crates.io/api/v1/crates/giochi-engine-3d` → `403` como
+prova de que a crate não é publicada. A conclusão estava certa, a prova não: o crates.io
+responde **403 a qualquer pedido sem `User-Agent`**, para todas as crates. Medido em
+2026-12-13, sem `User-Agent` tanto `giochi-engine-3d` quanto `serde` respondem `403`; com
+um, respondem `404` e `200`. O `serde` é o controle que separa "não existe" de "o pedido
+foi recusado".
+
+`scripts/check-registry.sh` codifica isso: consulta `serde` primeiro e **recusa-se** a
+reportar qualquer coisa sobre este workspace se o controle não responder `200` — um
+endpoint bloqueado nunca pode ser lido como "não publicado". Estado atual medido: as cinco
+crates respondem `404`, e isso é deliberado (as releases levam o tarball de código-fonte
+com `SHA256SUMS`).
+
+O metadado de publicação tinha um defeito real: `repository` apontava para
+`xtrempkch-droid/GIOCHI-SYSTEM`, que não contém este código. Uma crate publicada assim
+mandaria todos os links do crates.io e do docs.rs para o projeto errado. Corrigido para
+`xtrempkch-droid/GIOCHI-ENGINE-3D`. `cargo publish --dry-run -p giochi-engine` passa
+(2026-12-13), portanto publicar é um passo de release com token, não uma mudança de código.
+
+### Corrigido — dependências yanked no `Cargo.lock`
+
+O `cargo publish` avisou que cinco entradas do lockfile estavam **yanked** no registry:
+`serde`/`serde_core`/`serde_derive` 1.0.229 e `pin-project-lite` 0.2.17 (além de
+`owned_ttf_parser` 0.25.1). Lockfile com versão yanked continua a compilar, mas fixa
+código que o próprio registry retirou.
+
+`serde` e `pin-project-lite` subiram para 1.0.230 e 0.2.19: `cargo build --workspace
+--all-targets` sem avisos de yanked, 75 suites verdes, clippy `-D warnings` limpo.
+
+`owned_ttf_parser` **não** sobe: 0.25.3 quebra o `ab_glyph` que está no grafo —
+
+```text
+error[E0616]: field `face` of struct `PreParsedSubtables` is private
+```
+
+— porque o `ab_glyph` depende de um campo que deixou de ser público. O 0.25.1 fica até o
+`ab_glyph` publicar uma versão compatível; é a única entrada yanked que resta no lockfile.
 
 ## [0.5.4] — 2026-12-03
 

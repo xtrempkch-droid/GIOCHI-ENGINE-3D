@@ -62,6 +62,39 @@ A tag, essa, aponta para `7bd65ae`. O release foi refeito **a partir da tag**, c
 arquivo de código-fonte com `SHA256SUMS`. Uma tag `v0.5.3.1` é recusada pelo mesmo gate — a
 versão do workspace tem três componentes.
 
+## crates.io — o `403` da issue #23 era falso, e o metadado estava errado
+
+**Medido em 2026-12-13.** A issue #23 citava `curl .../crates/giochi-engine-3d` → `403`
+como prova de que a crate não é publicada. A conclusão está certa; a prova não vale nada:
+o crates.io responde **403 a qualquer pedido sem `User-Agent`**, para todas as crates.
+
+| Pedido | `giochi-engine-3d` | `serde` (controlo) |
+|---|---|---|
+| sem `User-Agent` | 403 | **403** |
+| com `User-Agent` | **404** | 200 |
+
+O `serde` é o que separa as duas leituras: sem um controlo, `403` é indistinguível de
+"não existe". `scripts/check-registry.sh` faz essa consulta primeiro e **aborta** se o
+controlo não responder 200, em vez de reportar "não publicado" a partir de um endpoint
+bloqueado. Estado atual: as cinco crates respondem 404 (deliberado; opção B é a suportada).
+
+**Defeito real corrigido:** `repository` apontava para `xtrempkch-droid/GIOCHI-SYSTEM`,
+que não contém este código — uma crate publicada mandaria os links do crates.io e do
+docs.rs para o projeto errado. Passou a `xtrempkch-droid/GIOCHI-ENGINE-3D`, confirmado no
+`Cargo.toml` do pacote gerado.
+
+**Prontidão para publicar, medida:** `cargo publish --dry-run -p giochi-engine` embala
+109 ficheiros (1,1 MiB) e verifica compilando de dentro do arquivo. Todos os crates têm
+`description`, `license`, `rust-version`, `repository`, e cada dependência de path tem
+`version` correspondente. Publicar exige só um token, e a ordem é forçada:
+`giochi-engine` → `giochi-engine-3d`/`giochi-net` → `giochi-engine-capi`/`giochi-engine-lua`.
+
+**Yanked:** o lockfile fixava `serde`/`serde_core`/`serde_derive` 1.0.229 e
+`pin-project-lite` 0.2.17, ambos yanked. Subiram para 1.0.230 e 0.2.19 (0 avisos, 75
+suites verdes, clippy limpo). `owned_ttf_parser` 0.25.1 permanece yanked por necessidade
+medida: 0.25.3 quebra o `ab_glyph` com `field 'face' of struct 'PreParsedSubtables' is
+private`.
+
 ## Cross-compile ARM64 — sysroot extraído, não multiarch
 
 `install-arm64-deps.sh` fazia `apt-get install libsdl2-*:arm64`, o que regista pacotes arm64

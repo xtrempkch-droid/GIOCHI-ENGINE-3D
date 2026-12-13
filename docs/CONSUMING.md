@@ -56,10 +56,58 @@ needs network the first time; option B avoids both.
 
 ## Option A — registry
 
-Not offered. `cargo publish` needs a registry account and a token, and the workspace's
-package metadata (`repository`) would have to point at this repository first. If the
-launcher needs a registry, say so and the publish becomes a release step; until then,
-B and C are the supported paths.
+Not published, and `crates.io` says so with **404**, not 403. The distinction matters
+because the 403 was read as evidence and it is not: crates.io refuses any request whose
+`User-Agent` is missing, for *every* crate. Measured on 2026-12-13:
+
+```text
+# exactly the command issue #23 quoted as proof
+$ curl -s -o /dev/null -w '%{http_code}' https://crates.io/api/v1/crates/giochi-engine-3d
+403
+$ curl -s -o /dev/null -w '%{http_code}' https://crates.io/api/v1/crates/serde
+403          # <- a crate that certainly exists answers the same, so 403 proves nothing
+```
+
+With a `User-Agent` the same two requests separate:
+
+```text
+$ UA='giochi-check (https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D)'
+$ curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: $UA" \
+    https://crates.io/api/v1/crates/giochi-engine-3d
+404          # the name is free / the crate is not there
+$ curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: $UA" \
+    https://crates.io/api/v1/crates/serde
+200          # the check works
+```
+
+`scripts/check-registry.sh` encodes that: it queries `serde` first as a **control** and
+refuses to report anything about this workspace when the control is not `200`, because a
+blocked endpoint must never be read as "not published". Current state, and it is
+deliberate:
+
+```text
+$ scripts/check-registry.sh
+    serde: 200
+crate                  HTTP   result
+giochi-engine          404    not published
+giochi-engine-3d       404    not published
+giochi-net             404    not published
+giochi-engine-capi     404    not published
+giochi-engine-lua      404    not published
+```
+
+The metadata is already registry-shaped: every crate has `description`, `license`,
+`rust-version` and `repository`, and every path dependency carries a matching `version`,
+which is what `cargo publish` requires. `cargo publish --dry-run -p giochi-engine` was
+measured to pass on 2026-12-13 (packages 109 files, 1.1 MiB, verifies by compiling from
+the archive), so the only missing piece is a crates.io token — publishing is a release
+step, not a code change.
+
+If a registry is wanted, the order is forced by the dependencies: `giochi-engine` first,
+then `giochi-engine-3d` and `giochi-net`, then `giochi-engine-capi` and
+`giochi-engine-lua`. Versions on crates.io are permanent (they can be yanked, never
+removed), which is why B remains the recommended path: it pins bytes without reserving a
+public name.
 
 ## Supported feature combinations
 
