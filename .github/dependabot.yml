@@ -20,6 +20,24 @@ updates:
     ignore:
       - dependency-name: "sdl2"
         update-types: ["version-update:semver-major"]
+      # `egui` is pinned by MSRV, not by novelty (ADR-046, ADR-052, ADR-061), and every
+      # release above 0.33 raises the floor above the 1.88 the workspace declares:
+      #
+      #   0.32.3 -> 1.85   0.33.3 -> 1.88   0.34.x/0.35.0 -> 1.92   0.36.0+ -> 1.95
+      #
+      # Ignoring it here is the fix for a loop that had already happened twice: PR #9
+      # (0.37.0) was closed for this reason but no rule was added, so dependabot opened
+      # PR #25 (0.38.0) with the same problem. Both were red for a reason worth keeping
+      # red — 0.38 needs Rust 1.95 and removes `Context::run`, `Context::style` and moves
+      # `TopBottomPanel`, 33 compile errors across the engine and the editor.
+      #
+      # Revisit when the declared floor can move to 1.95: remove this rule, merge one
+      # version bump, and fix the API breakage in the same PR. `scripts/check-msrv.sh`
+      # and the `MSRV` workflow make that trade visible instead of silent, so a bump that
+      # raises the floor can no longer reach `main` through a green build.
+      - dependency-name: "egui"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
     labels:
       - "dependencies"
 

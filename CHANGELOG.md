@@ -6,7 +6,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.5.
+### Adicionado — gate de MSRV, e o PR vermelho do `egui`
+
+O PR #25 do dependabot (`egui` 0.33.3 → 0.38.0) ficou vermelho, e o motivo não é ruído:
+`egui` 0.38 declara **Rust 1.95**, enquanto o workspace declara 1.88 e quatro crates
+declaram 1.86. Além disso remove `Context::run` e `Context::style`, move
+`TopBottomPanel` e torna `ColorImage::pixels` privado — 33 erros de compilação.
+
+O `Cargo.toml` já documentava essa decisão e citava o PR #9 (0.37.0), fechado pelo mesmo
+motivo. O que faltava era impedir a repetição e, principalmente, **detetar a classe**:
+nenhum gate verificava o MSRV, e todos os runners usam `stable` (1.100), portanto um PR
+que elevasse o piso real passaria verde em tudo e publicaria uma crate cuja
+`rust-version` era mentira. Medido: `cargo metadata` e `cargo tree` devolvem 0 na árvore
+que viola; só um build apanha.
+
+- `scripts/check-msrv.sh` deriva o piso de cada crate do próprio manifesto (próprio ou
+  herdado) e compila com esse toolchain. Verifica também os conjuntos de features que o
+  manifesto promete ficar no piso do workspace e não além (`devtools`, `hud`). Medido:
+  falha em `giochi-engine @ 1.86` com `egui@0.38.0 requires rustc 1.95`, e passa na
+  árvore atual.
+- `.github/workflows/msrv.yml` corre o gate quando um manifesto ou o `Cargo.lock` muda —
+  o único momento em que um piso pode regredir.
+- `.github/dependabot.yml` passou a ignorar `egui` minor/major, com a tabela medida e a
+  condição para revisitar (quando o piso puder ir a 1.95).
 
 ## [0.5.5] — 2026-12-13
 

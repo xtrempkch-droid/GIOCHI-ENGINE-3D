@@ -1,0 +1,75 @@
+name: MSRV
+
+# The one gate that runs an *old* toolchain. Every other workflow uses `stable`, which is
+# newer than every declared floor, so a dependency that raises the real floor cannot fail
+# anything — the manifest keeps promising `rust-version = "1.86"` and the promise quietly
+# becomes false.
+#
+# This is not hypothetical. Measured 2026-12-13 on dependabot PR #25 (`egui` 0.33.3 ->
+# 0.38.0): `cargo +1.86.0 check -p giochi-engine --features devtools` fails with
+#
+#   egui@0.38.0 requires rustc 1.95
+#
+# while every `stable` job stays green. Without this workflow, merging that PR would have
+# published a crate whose declared floor nobody could build.
+#
+# `paths` is what keeps it cheap: the floors can only change when a manifest or the
+# lockfile changes, and this job has to compile dependencies twice (1.86 and 1.88) with
+# no cache shared with `stable`.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "**/Cargo.toml"
+      - "scripts/check-msrv.sh"
+      - ".github/workflows/msrv.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "**/Cargo.toml"
+      - "scripts/check-msrv.sh"
+      - ".github/workflows/msrv.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  declared-floor:
+    name: Every crate builds on the Rust it declares
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space
+        # Same reason as `ci.yml`: `sdl2-sys` builds SDL2 from source on a cold target
+        # directory, and it fails with an unhelpful I/O error when the disk is full.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+
+      - name: Create cargo deps directories
+        run: ./scripts/create-cargo-deps-dirs.sh
+
+      - name: Install the old toolchains and the build dependencies
+        # `check-msrv.sh` installs any toolchain a manifest asks for, but installing them
+        # here keeps the script's own progress output focused on the checks.
+        run: |
+          rustup toolchain install 1.86.0 --profile minimal
+          rustup toolchain install 1.88.0 --profile minimal
+          sudo ./scripts/install-deps.sh
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
+
+      - name: Check every declared floor
+        run: ./scripts/check-msrv.sh
