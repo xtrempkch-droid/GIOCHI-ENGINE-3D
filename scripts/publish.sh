@@ -206,6 +206,19 @@ EOF
     check "the tag v$version publishes these crate contents" tag_matches
     check "giochi-engine $version is not already published" version_not_published
     if ((preconditions_failed)); then
+        # The likely second run: everything already published. Say so, because "1
+        # precondition failed" reads like a defect when the work is done.
+        # "2 preconditions failed" is misleading here: one of them is this explanation.
+        if ! version_not_published; then
+            cat >&2 <<EOF
+
+giochi-engine $version is already on crates.io: this version was published.
+A version can never be replaced, so re-running this script is a no-op by design.
+To publish new contents, cut the next version — \`scripts/publish.sh\` reads it from
+Cargo.toml, and the release workflow tags it.
+EOF
+            exit 0
+        fi
         die "$preconditions_failed precondition(s) failed; nothing was published"
     fi
 fi
