@@ -106,10 +106,41 @@ check() {
 }
 
 tree_clean() { [[ -z "$(git status --porcelain)" ]]; }
+# The tag and HEAD must describe the same *crate contents*, which is stricter and more
+# useful than "the same commit".
+#
+# Same commit is the normal case and passes first. But a commit after the tag that touches
+# only `scripts/`, `.github/` or a document does not change what `cargo package` uploads,
+# and requiring the tag to move for it produced real friction: on 2026-12-13 the tag
+# `v0.5.6` was cut, a two-line fix to this very script followed, and the only way to
+# publish would have been to move a published tag again — the thing this repository
+# already decided is worse than publishing the next version.
+#
+# So the fallback is: the tag is an ancestor of HEAD, and nothing that goes into the
+# published crates changed since it. The path list is the crate directory plus the files
+# `cargo package` copies in from the repository root (`readme`, `license`). The workspace
+# manifest is included because the packaged manifest inherits from it.
+published_paths() {
+    local layer crate
+    for layer in "${layers[@]}"; do
+        for crate in $layer; do
+            [[ -d "$crate" ]] && printf '%s\n' "$crate"
+        done
+    done
+    printf '%s\n' README.md LICENSE Cargo.toml
+}
+
 tag_matches() {
     local tag="v$version"
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1 || return 1
-    [[ "$(git rev-list -n1 "$tag")" == "$(git rev-parse HEAD)" ]]
+    if [[ "$(git rev-list -n1 "$tag")" == "$(git rev-parse HEAD)" ]]; then
+        return 0
+    fi
+    git merge-base --is-ancestor "$tag" HEAD 2>/dev/null || return 1
+    local paths=()
+    mapfile -t paths < <(published_paths)
+    ((${#paths[@]})) || return 1
+    git diff --quiet "$tag" HEAD -- "${paths[@]}"
 }
 # A token has to be *usable*, which is not the same as the file existing. Cargo parses
 # `credentials.toml` as TOML; a file holding the bare token (what pasting it into a file by
@@ -172,7 +203,7 @@ EOF
         exit 1
     fi
     check "the working tree is clean" tree_clean
-    check "the tag v$version points at HEAD" tag_matches
+    check "the tag v$version publishes these crate contents" tag_matches
     check "giochi-engine $version is not already published" version_not_published
     if ((preconditions_failed)); then
         die "$preconditions_failed precondition(s) failed; nothing was published"
