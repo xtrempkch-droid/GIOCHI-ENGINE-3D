@@ -6,6 +6,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.5.
+
+## [0.5.5] — 2026-12-13
+
+Release de distribuição, não de API: a ABI C continua **7** e nenhuma assinatura pública mudou. `giochi_engine_version()` passa a responder `0x0005_0005`.
+
+A 0.5.4 foi publicada como release de binários; esta é a primeira versão preparada para o crates.io, e o número sobe porque o conteúdo do crate tem de bater com a tag — publicar 0.5.4 a partir de um commit diferente do `v0.5.4` seria exatamente a divergência tag↔árvore que o `check-version.sh --tag` existe para impedir.
+
 ### Corrigido — o `403` do crates.io era um falso sinal, e o metadado apontava para o repo errado
 
 A issue #23 citava `curl https://crates.io/api/v1/crates/giochi-engine-3d` → `403` como
