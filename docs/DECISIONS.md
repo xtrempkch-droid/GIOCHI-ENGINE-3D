@@ -1478,12 +1478,32 @@ Declaring 1.88 everywhere would tell an Alpine user that the engine is unsupport
 only the Lua binding is. `[workspace.package] rust-version` is a *default*, not a ceiling:
 a crate may declare its own.
 
-**Decision.** Two floors, each measured rather than inferred:
+**Decision.** Floors, each measured rather than inferred:
 
 | Crates | Floor | Constraint |
 | --- | --- | --- |
-| `giochi-engine`, `giochi-engine-3d`, `giochi-engine-capi`, `giochi-net` | **1.86** | `criterion` 0.8 (dev-dependency) declares 1.86; `glam` 0.34 needs 1.85 |
-| `giochi-engine-lua`, `giochi-demo` | **1.88** | `mlua` 0.12 / `mlua-sys` 0.13 declare 1.88 |
+| `giochi-engine`, `giochi-engine-3d`, `giochi-net` | **1.86** | `criterion` 0.8 (dev-dependency) declares 1.86; `glam` 0.34 needs 1.85 |
+| `giochi-engine-capi` | **1.90** | Amendment 2026-12-13: enables `physics-2d`, and Rapier 0.36's dependencies drifted — `nalgebra` 0.35 declares 1.89, `ordered-float` 5.5.1 declares 1.90 |
+| `giochi-racer` | **1.90** | Amendment 2026-12-13: same physics chain, `physics-3d` |
+| `giochi-engine-lua`, `giochi-demo`, `giochi-editor` | **1.88** | `mlua` 0.12 / `mlua-sys` 0.13 declare 1.88; `egui` 0.33.3 declares 1.88 |
+
+**Amendment 2026-12-13 — the floors had silently become false.** Nothing verified the
+MSRV: every CI runner uses `stable`, so a dependency that raised the real floor could not
+fail anything. When `scripts/check-msrv.sh` was added and run for the first time, three
+crates failed their own declared floor:
+
+```text
+giochi-editor     @ 1.88 -> notify@9.0.0 requires rustc 1.91
+giochi-engine-capi@ 1.86 -> nalgebra@0.35.0 requires rustc 1.89, ordered-float@5.5.1 requires 1.90
+giochi-racer      @ 1.88 -> the same physics chain
+```
+
+Fixes: `notify` pinned to `=8.2.1` (declares 1.85; 8.2.2 declares 1.88 and 9.0.0 declares
+1.91, which is what a dependabot bump had introduced), `notify-types` locked at 2.1.0, and
+the two physics crates declare 1.90. `giochi-engine` and `giochi-engine-3d` keep 1.86
+because physics is not in their default feature set — the gate checks
+`giochi-engine --features hot_reload` at 1.86 and `--features devtools` at 1.88 to hold
+those promises separately, since one `rust-version` field cannot express both.
 
 Verified:
 
@@ -1757,8 +1777,11 @@ the 3D renderer; `giochi-engine-3d` depends on the 2D engine, not the other way 
 (ADR-037). Putting `rapier3d` in the 2D crate would mean every 2D game links a 3D physics
 engine it can never use.
 
-Rapier 0.36 is also the first release in this range whose declared MSRV is 1.86 — exactly
-the engine's floor — so turning either feature on cannot raise it (ADR-046).
+Rapier 0.36 *declares* 1.86 — exactly the engine's floor — but its dependencies do not
+honour that declaration: measured 2026-12-13, `rapier3d` resolves `nalgebra` 0.35 (1.89) and
+`parry3d` resolves `ordered-float` 5.5.1 (1.90). Turning either feature on therefore raises
+the floor to **1.90**, which is corrected in the ADR-046 table above; the default feature
+set of both engine crates excludes physics, so their 1.86 stands.
 
 **Decision.** Two modules, one per crate, with the same shape:
 

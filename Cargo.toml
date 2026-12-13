@@ -86,10 +86,17 @@ criterion = { version = "0.8", features = ["html_reports"] }
 glow = "0.18"
 bytemuck = { version = "1", features = ["derive"] }
 tobj = "4"
-# Phase 19. `notify` 6 rather than 7 or 8: it declares MSRV 1.60, so turning on
-# `hot_reload` does not raise the engine's measured 1.86 floor (ADR-046). The API used
-# here (`recommended_watcher`, `Watcher::watch`) has not changed since 5.
-notify = "9"
+# Phase 19. Pinned by MSRV, and the pin is exact on purpose (ADR-046). `hot_reload` must
+# not raise the engine's 1.86 floor, and the first version that does is one patch away:
+#
+#   8.2.1 -> 1.85   8.2.2 -> 1.88   9.0.0 -> 1.91
+#
+# `notify = "9"` arrived through a dependabot bump and broke the promise silently, because
+# nothing checked the MSRV until `scripts/check-msrv.sh` existed. `=8.2.1` rather than
+# `8.2.1`: caret would resolve to 8.2.2 and raise the floor again. `notify-types` comes
+# from the lockfile at 2.1.0 (1.85); 2.2.0 declares 1.88. The API used here
+# (`recommended_watcher`, `Watcher::watch`) has not changed since 5.
+notify = "=8.2.1"
 # Phase 20/21. The pin is set by MSRV, not by novelty: turning `devtools` on must not
 # raise the workspace floor (ADR-046, ADR-052, ADR-061). Measured from the crates.io
 # index on 2026-11-17:
@@ -103,8 +110,13 @@ notify = "9"
 # `TopBottomPanel`, so it is not a free bump either.
 egui = "0.33.3"
 
-# Phase 24. Rapier 0.36 is the newest release whose declared MSRV (1.86) is exactly the
-# engine's floor, so turning `physics-2d`/`physics-3d` on cannot raise it (ADR-046).
+# Phase 24. Rapier 0.36 *declares* 1.86, but its own dependencies do not honour that
+# declaration: measured 2026-12-13, `rapier3d` resolves `nalgebra` 0.35 (declares 1.89) and
+# `parry3d` resolves `ordered-float` 5.5.1 (declares 1.90). Turning `physics-2d`/`physics-3d`
+# on therefore raises the floor to **1.90**, which is why `giochi-engine-capi` and
+# `giochi-racer` declare 1.90 rather than inheriting the workspace floor. The default
+# feature set of `giochi-engine` and `giochi-engine-3d` does not include physics, so their
+# 1.86 stands; `scripts/check-msrv.sh` checks each of those combinations explicitly.
 # `default-features` stays on: `std` and the block solver are not optional for a game, and
 # `parallel` (rayon) is the one feature deliberately left off — a game loop already owns
 # its threading and the determinism cost is not worth the speed on two cores.

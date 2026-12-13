@@ -6,6 +6,45 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Corrigido — três MSRV declarados eram falsos, e o PR vermelho do `egui`
+
+O PR #25 do dependabot (`egui` 0.33.3 → 0.38.0) ficou vermelho, e a causa não é ruído:
+`egui` 0.38 declara **Rust 1.95** contra o piso de 1.88 do workspace, e remove
+`Context::run`/`Context::style`, move `TopBottomPanel` e torna `ColorImage::pixels`
+privado — 33 erros de compilação. O `Cargo.toml` já documentava essa decisão e citava o
+PR #9 (0.37.0), fechado pelo mesmo motivo; o que faltava era impedir a repetição.
+
+Ao acrescentar o gate que faltava, ele reprovou o próprio `main` em três crates:
+
+```text
+giochi-editor      @ 1.88 -> notify@9.0.0 requires rustc 1.91
+giochi-engine-capi @ 1.86 -> nalgebra@0.35.0 requires rustc 1.89, ordered-float@5.5.1 requires 1.90
+giochi-racer       @ 1.88 -> a mesma cadeia de física
+```
+
+As promessas eram falsas há tempo, e nada as verificava: todos os runners usam `stable`
+(1.100), portanto um bump que elevasse o piso real passava verde em todos os jobs e
+publicava crates cuja `rust-version` era mentira. Medido: `cargo metadata` e `cargo tree`
+devolvem 0 na árvore que viola; só um build apanha.
+
+- `notify` voltou a `=8.2.1` (declara 1.85; 8.2.2 declara 1.88 e 9.0.0 declara 1.91, que
+  foi o que o bump do dependabot introduziu), com `notify-types` fixado em 2.1.0. Assim
+  `hot_reload` volta a caber nos 1.86 do `giochi-engine`.
+- `giochi-engine-capi` e `giochi-racer` passam a declarar **1.90**, medido: `rapier` 0.36
+  *declara* 1.86 mas resolve `nalgebra` 0.35 (1.89) e `ordered-float` 5.5.1 (1.90).
+  `giochi-engine` e `giochi-engine-3d` mantêm 1.86 porque a física não está nas features
+  por omissão.
+- `scripts/check-msrv.sh` deriva o piso de cada crate do manifesto e compila com esse
+  toolchain; verifica também `devtools`/`hud` a 1.88 e `hot_reload` a 1.86. Cada toolchain
+  tem o seu `CARGO_TARGET_DIR` — partilhar um encheu o disco a 100 % durante a primeira
+  execução, e o build falhava com ENOSPC em vez da mensagem de MSRV.
+- `.github/workflows/msrv.yml` corre o gate quando um manifesto ou o `Cargo.lock` muda.
+- `.github/dependabot.yml` ignora `egui` minor/major, com a tabela medida e a condição de
+  revisão.
+
+ADR-046 foi emendado com a tabela corrigida e a medição.
+
+
 ### Adicionado — gate de MSRV, e o PR vermelho do `egui`
 
 O PR #25 do dependabot (`egui` 0.33.3 → 0.38.0) ficou vermelho, e o motivo não é ruído:

@@ -75,11 +75,19 @@ crate_floor() {
     fi
 }
 
-# Feature sets that are documented to reach the workspace floor rather than the crate's
-# own floor. Each entry is `crate:features`.
+# Feature sets whose floor is stated here because a crate has one `rust-version` field and
+# several feature sets. Each entry is `floor|crate|features`, and the floor is the
+# measured minimum for that set:
+#
+#   devtools, hud  -> egui 0.33.3 declares 1.88, the workspace floor
+#   hot_reload     -> must stay at the engine's own 1.86, which is what the `notify` pin
+#                     in the workspace manifest exists to keep (measured: notify 8.2.2
+#                     declares 1.88, notify 8.2.1 declares 1.85; the manifest pins
+#                     `=8.2.1` for exactly this reason)
 feature_floor_sets=(
-    "giochi-engine:devtools"
-    "giochi-engine-3d:hud"
+    "1.88|giochi-engine|devtools"
+    "1.88|giochi-engine-3d|hud"
+    "1.86|giochi-engine|hot_reload"
 )
 
 echo "==> workspace floor: $workspace_floor"
@@ -94,7 +102,7 @@ for dir in giochi-*/; do
 done
 
 for entry in "${feature_floor_sets[@]}"; do
-    checks+=("$workspace_floor|${entry%%:*}|${entry#*:}")
+    checks+=("$entry")
 done
 
 status=0
@@ -122,6 +130,13 @@ for check in "${checks[@]}"; do
     args=(check -p "$crate" --target x86_64-unknown-linux-gnu)
     [[ -n "$features" ]] && args+=(--features "$features")
     ran=$((ran + 1))
+    # One target directory per toolchain. Sharing one makes cargo throw away and rebuild
+    # the whole graph between checks of different versions — measured at 391 GB of
+    # `target/` and a full disk, which fails every build afterwards with ENOSPC rather
+    # than the MSRV message this script is looking for.
+    if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+        export CARGO_TARGET_DIR="$repo_root/target/msrv/$toolchain"
+    fi
     if output="$(cargo "+$toolchain" "${args[@]}" 2>&1)"; then
         echo "    ok"
     else

@@ -768,7 +768,8 @@ pub extern "C" fn giochi_mesh_create(
             state::invalid_argument("a mesh needs at least one vertex and one index");
             return codes::INVALID_ARGUMENT;
         }
-        if index_count % 3 != 0 {
+        // `is_multiple_of` is stable since 1.87, below this crate's 1.90 floor.
+        if !index_count.is_multiple_of(3) {
             state::invalid_argument("index_count must describe whole triangles");
             return codes::INVALID_ARGUMENT;
         }

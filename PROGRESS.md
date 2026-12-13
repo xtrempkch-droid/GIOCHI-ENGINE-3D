@@ -62,13 +62,11 @@ A tag, essa, aponta para `7bd65ae`. O release foi refeito **a partir da tag**, c
 arquivo de código-fonte com `SHA256SUMS`. Uma tag `v0.5.3.1` é recusada pelo mesmo gate — a
 versão do workspace tem três componentes.
 
-## MSRV — o gate que faltava, e o PR vermelho do `egui`
+## MSRV — o gate que faltava reprovou o próprio `main`
 
 O PR #25 do dependabot (`egui` 0.33.3 → 0.38.0) ficou vermelho com 33 erros de
-compilação e uma causa mais funda do que a API: **`egui` 0.38 declara Rust 1.95**,
-enquanto o workspace declara 1.88 e quatro crates declaram 1.86.
-
-Medido em 2026-12-13:
+compilação e uma causa mais funda: **`egui` 0.38 declara Rust 1.95**, contra o piso de
+1.88 do workspace. Medido em 2026-12-13:
 
 ```text
 $ cargo +1.86.0 check -p giochi-engine --features devtools     # com egui 0.38
@@ -76,25 +74,33 @@ error: rustc 1.86.0 is not supported by the following packages:
   egui@0.38.0 requires rustc 1.95
   epaint@0.38.0 requires rustc 1.95
   vello_cpu@0.4.0 requires rustc 1.89
-  ...
 ```
 
 O `Cargo.toml` já documentava a decisão e citava o PR #9 (0.37.0), fechado pelo mesmo
-motivo — mas nenhuma regra de ignore foi adicionada, então o dependabot voltou com #25.
-E, mais grave: **nenhum gate verificava o MSRV**. Todos os runners usam `stable` (1.100),
-portanto um bump que elevasse o piso real passaria verde em todos os jobs e publicaria uma
-crate cuja `rust-version` era mentira.
+motivo — mas sem regra de ignore o dependabot voltou com #25. E, mais grave: **nenhum gate
+verificava o MSRV**, e todos os runners usam `stable` (1.100).
+
+**O gate reprovou o `main` à primeira execução** — três crates com `rust-version` falso:
+
+| Crate | Declarado | Real | Causa |
+|---|---|---|---|
+| `giochi-editor` | 1.88 | **1.91** | `notify` 9.0.0 (bump do dependabot) declara 1.91 |
+| `giochi-engine-capi` | 1.86 | **1.90** | `physics-2d` → `nalgebra` 0.35 (1.89), `ordered-float` 5.5.1 (1.90) |
+| `giochi-racer` | 1.88 | **1.90** | a mesma cadeia, `physics-3d` |
+
+Correções: `notify` voltou a `=8.2.1` (1.85) com `notify-types` 2.1.0, o que devolve
+`hot_reload` aos 1.86 do `giochi-engine`; `giochi-engine-capi` e `giochi-racer` passam a
+declarar 1.90. `giochi-engine`/`giochi-engine-3d` mantêm 1.86 porque a física não está nas
+features por omissão.
 
 `cargo metadata` e `cargo tree` devolvem 0 na árvore que viola (medido); só um build
-apanha. Daí `scripts/check-msrv.sh` compilar em vez de inspecionar o grafo:
+apanha. Daí `scripts/check-msrv.sh` compilar em vez de inspecionar o grafo — e dar a cada
+toolchain o seu `CARGO_TARGET_DIR`, porque partilhar um encheu o disco a 100 % e o build
+passou a falhar com ENOSPC em vez da mensagem de MSRV.
 
-- deriva o piso de cada crate do próprio manifesto (valor próprio ou herdado do workspace);
-- verifica também `giochi-engine --features devtools` e `giochi-engine-3d --features hud`
-  no piso do workspace, porque o manifesto promete que essas features não o elevam;
-- distingue "precisa de rustc mais novo" de um erro de compilação normal.
-
-`msrv.yml` corre-o quando um manifesto ou o `Cargo.lock` muda. `dependabot.yml` passou a
-ignorar `egui` minor/major, com a tabela de MSRV por versão e a condição para revisitar.
+Verificado: as 11 combinações passam (`giochi-engine` 1.86 default e `hot_reload`,
+1.88 `devtools`; `giochi-engine-3d` 1.86 default e 1.88 `hud`; editor/demo/lua 1.88;
+capi/racer 1.90; net 1.86). ADR-046 emendado com a tabela corrigida.
 
 ## crates.io — o `403` da issue #23 era falso, e o metadado estava errado
 

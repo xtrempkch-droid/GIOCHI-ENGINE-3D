@@ -3,7 +3,9 @@ name = "giochi-racer"
 description = "GIOCHI RACER: arcade racing built with the GIOCHI editor (Salto C, phases 41-46)"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Same physics chain as `giochi-engine-capi`: rapier 0.36 pulls nalgebra 0.35 (1.89) and
+# ordered-float 5.5.1 (1.90), so this binary does not inherit the workspace floor.
+rust-version = "1.90"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

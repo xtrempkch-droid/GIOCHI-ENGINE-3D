@@ -3,7 +3,9 @@ name = "giochi-engine-capi"
 description = "C ABI (cdylib/staticlib) for GIOCHI-ENGINE"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.86"   # see the comment on the workspace value
+# 1.90, not the engine's 1.86: this crate enables `physics-2d`, and rapier 0.36 resolves
+# nalgebra 0.35 (1.89) and ordered-float 5.5.1 (1.90). Measured, see the workspace comment.
+rust-version = "1.90"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
