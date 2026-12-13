@@ -144,8 +144,9 @@ Three things cannot be done from here, and none of them is a code change:
 With the token in place:
 
 ```bash
-cargo login              # paste the token from the settings page
-scripts/publish.sh --publish
+cargo login                          # paste the token from the settings page
+scripts/publish.sh --publish --minimal   # the two crates a 3D consumer needs
+scripts/publish.sh --publish             # all five, later, if wanted
 ```
 
 The script publishes layer by layer and waits for each crate to appear in the index
@@ -155,8 +156,10 @@ practice. It then stops if a crate does not appear within five minutes instead o
 continuing into a build that cannot succeed.
 
 Minimum for the launcher ([GIOCHI-APP#10](https://github.com/xtrempkch-droid/GIOCHI-APP/issues/10)),
-which needs `giochi-engine-3d`: **two crates**, `giochi-engine` and `giochi-engine-3d`.
-The other three are optional and can wait.
+which needs `giochi-engine-3d`: **two crates**, `giochi-engine` and `giochi-engine-3d` —
+that is what `--minimal` selects, and the set is closed because `giochi-engine-3d` has
+exactly one path dependency. The other three are independent and can be published later at
+the same version, or not at all.
 
 `readme` is inherited from the workspace root, so every crate page shows the project
 README instead of an empty page. `giochi-engine` and `giochi-engine-3d` declare

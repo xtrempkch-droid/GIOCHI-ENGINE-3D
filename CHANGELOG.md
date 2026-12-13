@@ -104,9 +104,12 @@ directório pai. `giochi-engine` e `giochi-engine-3d` declaram
 `[package.metadata.docs.rs] features = ["sdl2-bundled"]`, a única combinação SDL2 que
 consegue construir no docs.rs.
 
-O mínimo para o launcher é **dois** crates (`giochi-engine` e `giochi-engine-3d`); os
-outros três são opcionais. Publicar continua a exigir conta e token do dono — é uma
-decisão de distribuição irreversível, não uma mudança de código.
+O mínimo para o launcher é **dois** crates (`giochi-engine` e `giochi-engine-3d`), que é
+o que `--minimal` seleciona; o conjunto é fechado porque `giochi-engine-3d` tem exatamente
+uma dependência de path. Os outros três são independentes e podem ser publicados depois na
+mesma versão, ou nunca. Sem token o `--publish` para com a explicação e **não publica
+nada**. Publicar continua a ser uma decisão de distribuição irreversível, não uma mudança
+de código.
 
 ## [0.5.4] — 2026-12-03
 

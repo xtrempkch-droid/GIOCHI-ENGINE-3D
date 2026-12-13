@@ -29,10 +29,19 @@
 # publish from a dirty tree and refuses to publish a version that is already on the
 # registry.
 #
+# ## Scope
+#
+# `--minimal` publishes only `giochi-engine` and `giochi-engine-3d`, which is everything a
+# 3D consumer needs: `giochi-engine-3d` is the crate the launcher depends on, and it is the
+# only path dependency of it. `giochi-net`, `giochi-engine-capi` and `giochi-engine-lua`
+# are independent additions and can be published later at the same version.
+#
 # Usage:
-#   scripts/publish.sh --check      # no token needed: what would be published, and what
-#                                   # is blocked behind what
-#   scripts/publish.sh --publish    # the real thing, after `cargo login`
+#   scripts/publish.sh --check                # no token needed: what would be published,
+#                                             # and what is blocked behind what
+#   scripts/publish.sh --check --minimal      # only the two crates a 3D consumer needs
+#   scripts/publish.sh --publish              # the real thing, after `cargo login`
+#   scripts/publish.sh --publish --minimal
 #
 # Exit status: 0 when the requested mode finished without an unexpected failure.
 set -euo pipefail
@@ -44,26 +53,43 @@ die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
 mode=""
-case "${1:-}" in
-    --check|--dry-run) mode=check ;;
-    --publish) mode=publish ;;
-    -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    "") die "choose --check or --publish (try --help)" ;;
-    *) die "unknown option: $1 (try --help)" ;;
-esac
+scope=all
+for arg in "$@"; do
+    case "$arg" in
+        --check|--dry-run) mode=check ;;
+        --publish) mode=publish ;;
+        --minimal) scope=minimal ;;
+        --all) scope=all ;;
+        -h|--help) sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) die "unknown option: $arg (try --help)" ;;
+    esac
+done
+[[ -n "$mode" ]] || die "choose --check or --publish (try --help)"
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 [[ -n "$version" ]] || die "could not read the workspace version from Cargo.toml"
 
 # Dependency layers. A crate only appears once every crate it depends on appears above.
-layers=(
+layers_all=(
     "giochi-engine giochi-net"
     "giochi-engine-3d"
     "giochi-engine-capi giochi-engine-lua"
 )
+# The two crates a 3D consumer actually links. `giochi-engine-3d` has exactly one path
+# dependency, `giochi-engine`, so this set is closed.
+layers_minimal=(
+    "giochi-engine"
+    "giochi-engine-3d"
+)
+if [[ "$scope" == "minimal" ]]; then
+    layers=("${layers_minimal[@]}")
+else
+    layers=("${layers_all[@]}")
+fi
 
 log "workspace version: $version"
 log "mode: $mode"
+log "scope: $scope ($(printf '%s' "${layers[*]}"))"
 
 # ---------------------------------------------------------------------------
 # Preconditions for publishing. `--check` reports them; `--publish` enforces them.
@@ -85,6 +111,10 @@ tag_matches() {
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1 || return 1
     [[ "$(git rev-list -n1 "$tag")" == "$(git rev-parse HEAD)" ]]
 }
+has_token() {
+    local home="${CARGO_HOME:-$HOME/.cargo}"
+    [[ -f "$home/credentials.toml" ]] || [[ -f "$home/credentials" ]]
+}
 version_not_published() {
     local code
     code="$(curl -sS -o /dev/null -w '%{http_code}' \
@@ -96,6 +126,22 @@ version_not_published() {
 
 if [[ "$mode" == "publish" ]]; then
     log "preconditions"
+    if ! has_token; then
+        cat >&2 <<'EOF'
+error: no crates.io token. Nothing was published.
+
+  `cargo publish` needs a token, and only the owner of the names can create one:
+
+    1. sign in at https://crates.io with the GitHub account that owns this project
+    2. create a token at https://crates.io/settings/tokens
+       (scopes: publish-new, publish-update)
+    3. cargo login            # paste it; it is stored in ~/.cargo/credentials.toml
+
+  Do not put the token in a workflow file or in a chat: it is a credential, and a
+  token in version control is a token that can be exfiltrated by a pull request.
+EOF
+        exit 1
+    fi
     check "the working tree is clean" tree_clean
     check "the tag v$version points at HEAD" tag_matches
     check "giochi-engine $version is not already published" version_not_published
