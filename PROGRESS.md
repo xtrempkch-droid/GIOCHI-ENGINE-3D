@@ -84,10 +84,19 @@ docs.rs para o projeto errado. Passou a `xtrempkch-droid/GIOCHI-ENGINE-3D`, conf
 `Cargo.toml` do pacote gerado.
 
 **Prontidão para publicar, medida:** `cargo publish --dry-run -p giochi-engine` embala
-109 ficheiros (1,1 MiB) e verifica compilando de dentro do arquivo. Todos os crates têm
-`description`, `license`, `rust-version`, `repository`, e cada dependência de path tem
-`version` correspondente. Publicar exige só um token, e a ordem é forçada:
+110 ficheiros (1,1 MiB) e verifica compilando de dentro do arquivo. Todos os crates têm
+`description`, `license`, `readme`, `rust-version`, `repository`, e cada dependência de
+path tem `version` correspondente. Publicar exige só um token, e a ordem é forçada:
 `giochi-engine` → `giochi-engine-3d`/`giochi-net` → `giochi-engine-capi`/`giochi-engine-lua`.
+
+`scripts/publish.sh --check` mede isso sem token. Resultado em 2026-12-13: `giochi-engine`
+e `giochi-net` com dry-run OK; os outros três **bloqueados** por
+`no matching package named giochi-engine` — o `cargo publish` resolve dependências do
+registry, nunca do workspace, portanto a camada de baixo tem de existir primeiro.
+`--publish` recusa árvore suja, HEAD fora da tag `v<versão>` e versão já publicada.
+
+O mínimo para o launcher são **dois** crates (`giochi-engine`, `giochi-engine-3d`).
+Conta e token são do dono; nada no repositório os pode fornecer.
 
 **Yanked:** o lockfile fixava `serde`/`serde_core`/`serde_derive` 1.0.229 e
 `pin-project-lite` 0.2.17, ambos yanked. Subiram para 1.0.230 e 0.2.19 (0 avisos, 75

@@ -39,6 +39,10 @@ authors = ["GIOCHI-SYSTEM contributors"]
 # link, to a project that does not contain it. `scripts/check-registry.sh` reports the
 # value it would publish.
 repository = "https://github.com/xtrempkch-droid/GIOCHI-ENGINE-3D"
+# Resolved from the workspace root when inherited, not from each package root. Without
+# it crates.io and docs.rs show an empty page: the README is not picked up implicitly
+# from a parent directory.
+readme = "README.md"
 
 [workspace.dependencies]
 # `unsafe_textures` drops the lifetime from `sdl2::render::Texture`, which is what

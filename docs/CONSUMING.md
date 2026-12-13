@@ -109,6 +109,61 @@ then `giochi-engine-3d` and `giochi-net`, then `giochi-engine-capi` and
 removed), which is why B remains the recommended path: it pins bytes without reserving a
 public name.
 
+### Publishing — what only the owner can do, and what the repository does for you
+
+`scripts/publish.sh --check` runs every check that does **not** need a token and reports
+the state. Measured on 2026-12-13, with nothing published:
+
+```text
+$ scripts/publish.sh --check
+==> giochi-engine
+  ok       dry run passed
+==> giochi-net
+  ok       dry run passed
+==> giochi-engine-3d
+  blocked  no matching package named `giochi-engine` found is not on crates.io yet
+==> giochi-engine-capi
+  blocked  ...
+==> giochi-engine-lua
+  blocked  ...
+```
+
+Three things cannot be done from here, and none of them is a code change:
+
+1. **the account.** crates.io authenticates through GitHub; the names can only be
+   claimed by the account that will own them;
+2. **the token.** Created at <https://crates.io/settings/tokens> with the `publish-new`
+   and `publish-update` scopes, then stored locally with `cargo login` (it goes to
+   `$CARGO_HOME/credentials.toml`, never into the repository and never into a workflow
+   file — a token in a workflow is a token that can be exfiltrated by a pull request);
+3. **the decision.** A published version can be yanked but never deleted, and the number
+   can never be reused. That is why `--publish` refuses a dirty tree, refuses a HEAD
+   that the `v<version>` tag does not point at, and refuses a version that is already on
+   the registry — it publishes exactly a commit that exists.
+
+With the token in place:
+
+```bash
+cargo login              # paste the token from the settings page
+scripts/publish.sh --publish
+```
+
+The script publishes layer by layer and waits for each crate to appear in the index
+before the next layer, because `cargo publish` resolves dependencies from the registry
+and not from the workspace — the three `blocked` lines above are what that means in
+practice. It then stops if a crate does not appear within five minutes instead of
+continuing into a build that cannot succeed.
+
+Minimum for the launcher ([GIOCHI-APP#10](https://github.com/xtrempkch-droid/GIOCHI-APP/issues/10)),
+which needs `giochi-engine-3d`: **two crates**, `giochi-engine` and `giochi-engine-3d`.
+The other three are optional and can wait.
+
+`readme` is inherited from the workspace root, so every crate page shows the project
+README instead of an empty page. `giochi-engine` and `giochi-engine-3d` declare
+`[package.metadata.docs.rs] features = ["sdl2-bundled"]`, the only SDL2 combination that
+can build on docs.rs — that is a deliberate choice to be confirmed on the first publish,
+since docs.rs compiles SDL2 from source there.
+
 ## Supported feature combinations
 
 | Target | Command | What it links |

@@ -7,6 +7,7 @@ rust-version = "1.86"   # see the comment on the workspace value
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme.workspace = true
 
 # ## Zero dependência, de propósito
 #

@@ -7,6 +7,15 @@ rust-version = "1.86"   # see the comment on the workspace value
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme.workspace = true
+
+[package.metadata.docs.rs]
+# docs.rs has no SDL2 to link against, and `sdl2-sys` links the system library when
+# neither `bundled` nor `use-pkgconfig` is set. `sdl2-bundled` is therefore the only
+# combination that can build there at all; stating it explicitly means a future change
+# to `default` cannot silently break the published documentation. Unverified until the
+# crate is actually published -- check the docs.rs build of the first release.
+features = ["sdl2-bundled"]
 
 [dependencies]
 sdl2 = { workspace = true }

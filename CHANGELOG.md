@@ -66,6 +66,30 @@ O baseline passou a ser `github.event.before` — o SHA que o ramo apontava ante
 com o pai como recurso quando resolve para o próprio commit (um `workflow_dispatch` na
 `main`). Ver `docs/PERF_LOG.md` §"The CI gate compared the tree against itself".
 
+### Adicionado — prontidão para publicar, e o que exige o dono
+
+`scripts/publish.sh` publica o workspace **na única ordem que funciona** e separa o que é
+verificável daqui do que exige credencial:
+
+- `--check` (sem token): corre o dry-run de cada crate e classifica a falha. Medido em
+  2026-12-13: `giochi-engine` e `giochi-net` passam; `giochi-engine-3d`,
+  `giochi-engine-capi` e `giochi-engine-lua` ficam **bloqueados** com
+  "no matching package named `giochi-engine` found" — porque o `cargo publish` resolve
+  dependências do registry, nunca do workspace.
+- `--publish` (após `cargo login`): recusa árvore suja, recusa um HEAD que a tag
+  `v<versão>` não aponta, recusa uma versão já publicada, e espera cada camada aparecer
+  no índice antes da seguinte.
+
+`readme` passou a ser herdado da raiz do workspace — sem isso as páginas do crates.io e
+do docs.rs ficariam em branco, porque o README não é procurado implicitamente no
+directório pai. `giochi-engine` e `giochi-engine-3d` declaram
+`[package.metadata.docs.rs] features = ["sdl2-bundled"]`, a única combinação SDL2 que
+consegue construir no docs.rs.
+
+O mínimo para o launcher é **dois** crates (`giochi-engine` e `giochi-engine-3d`); os
+outros três são opcionais. Publicar continua a exigir conta e token do dono — é uma
+decisão de distribuição irreversível, não uma mudança de código.
+
 ## [0.5.4] — 2026-12-03
 
 Correção de release: a `v0.5.3` publicada estava correta, mas duas coisas impediam a
