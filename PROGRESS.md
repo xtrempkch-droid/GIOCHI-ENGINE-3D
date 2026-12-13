@@ -62,6 +62,39 @@ A tag, essa, aponta para `7bd65ae`. O release foi refeito **a partir da tag**, c
 arquivo de código-fonte com `SHA256SUMS`. Uma tag `v0.5.3.1` é recusada pelo mesmo gate — a
 versão do workspace tem três componentes.
 
+## Publicado no crates.io — 2026-12-13
+
+`giochi-engine` e `giochi-engine-3d` **0.5.6** estão no registry (HTTP 200 nas duas,
+`max_version=0.5.6`). Fecha a opção A da issue #23, que estava deliberadamente não
+oferecida; a opção B (tarball + `SHA256SUMS`) continua a ser a recomendada.
+
+Prova: um consumidor externo, sem `path` nem `git`, com
+`giochi-engine-3d = { version = "0.5.6", default-features = false, features = ["sdl2-system"] }`
+compilou e correu:
+
+```text
+$ cargo run
+giochi-engine-3d 0.5.6 from crates.io; cube = 24 vertices, 36 indices
+```
+
+Os outros três crates (`giochi-net`, `giochi-engine-capi`, `giochi-engine-lua`) não estão
+publicados; o mínimo que o launcher precisa são estes dois.
+
+Medido no caminho:
+
+- o primeiro upload falhou com `[28] Timeout was reached` e o registry confirmou que nada
+  tinha entrado -- repetir passou. Uma falha de rede num upload não deixa estado parcial;
+- `giochi-engine` apareceu no índice antes de `giochi-engine-3d` ser publicado, o que valida
+  a espera por camada: sem ela o segundo crate falharia a resolver o primeiro;
+- `docs.rs` ainda respondia 404 no momento da publicação (a compilar). O `giochi-engine`
+  compila SDL2 do código-fonte lá, por isso o `[package.metadata.docs.rs]` fixa
+  `sdl2-bundled`.
+
+O `scripts/publish.sh` ficou com o ciclo completo: `--check` sem token, `--publish
+[--minimal]`, guarda para ficheiro de token malformado, tag comparada por **conteúdo das
+crates** e não por commit, e re-execução depois de publicar sai com 0 a explicar que uma
+versão nunca é substituível.
+
 ## Issue #26 — o aviso de rotação do painel era falso
 
 Medido no x55 com a imagem `GIOCHI-SYSTEM 1263fc6` (2026-12-13). O `libSDL2` dessa imagem

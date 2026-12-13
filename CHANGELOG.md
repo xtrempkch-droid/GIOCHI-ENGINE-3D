@@ -6,6 +6,39 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Publicado no crates.io — `giochi-engine` e `giochi-engine-3d` 0.5.6
+
+```
+giochi-engine        max_version=0.5.6   HTTP 200
+giochi-engine-3d     max_version=0.5.6   HTTP 200
+```
+
+Verificado com um consumidor externo a compilar **do registry** (sem `path`, sem `git`):
+
+```toml
+giochi-engine-3d = { version = "0.5.6", default-features = false, features = ["sdl2-system"] }
+```
+
+```text
+$ cargo run
+giochi-engine-3d 0.5.6 from crates.io; cube = 24 vertices, 36 indices
+```
+
+Isto fecha a opção A da issue #23, que estava deliberadamente não oferecida. A opção B
+(tarball + `SHA256SUMS`, agora em `v0.5.6`) continua a ser a recomendada: fixa os bytes
+sem reservar um nome público.
+
+Duas notas medidas no caminho:
+
+- o primeiro upload falhou com `[28] Timeout was reached` — rede, não o crate; o registry
+  confirmou que nada tinha entrado (`does not exist`) e a repetição passou;
+- o upload de `giochi-engine` chegou primeiro à 0.5.6 que o `giochi-engine-3d`, o que
+  valida a espera por camada no `publish.sh`: sem ela, o segundo crate teria falhado a
+  resolver o primeiro.
+
+`docs.rs` ainda não servia as páginas no momento da publicação (404 enquanto compila).
+
+
 Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.6.
 
 ## [0.5.6] — 2026-12-13

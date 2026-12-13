@@ -56,7 +56,22 @@ needs network the first time; option B avoids both.
 
 ## Option A — registry
 
-Not published, and `crates.io` says so with **404**, not 403. The distinction matters
+**Published since 2026-12-13.** `giochi-engine` and `giochi-engine-3d` are at 0.5.6:
+
+```toml
+[dependencies]
+giochi-engine-3d = { version = "0.5.6", default-features = false, features = ["sdl2-system"] }
+```
+
+Verified with an external project that has no path or git dependency: `cargo run` from
+the registry prints `giochi-engine-3d 0.5.6 from crates.io; cube = 24 vertices, 36
+indices`. `giochi-net`, `giochi-engine-capi` and `giochi-engine-lua` are **not** published;
+run `scripts/publish.sh --publish` (no `--minimal`) when they are wanted.
+
+The rest of this section is the record of how the two names were confirmed, kept because
+the 403 is still the thing people send as evidence.
+
+`crates.io` says "not published" with **404**, not 403. The distinction matters
 because the 403 was read as evidence and it is not: crates.io refuses any request whose
 `User-Agent` is missing, for *every* crate. Measured on 2026-12-13:
 
