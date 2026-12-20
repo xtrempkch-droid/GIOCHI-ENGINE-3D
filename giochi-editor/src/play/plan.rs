@@ -79,6 +79,17 @@ pub enum MeshSpec {
         /// Subdivisions per side.
         subdivisions: u32,
     },
+    /// One quarter of a UV sphere, which four of close into a multi-material sphere.
+    SphereQuadrant {
+        /// Radius in millimetres.
+        radius_mm: i32,
+        /// The full sphere's horizontal bands.
+        rings: u32,
+        /// The full sphere's vertical segments.
+        segments: u32,
+        /// Which quarter this is.
+        quadrant: giochi_engine_3d::mesh::SphereQuadrant,
+    },
     /// An `.obj` file.
     Obj {
         /// The resolved path.
@@ -133,6 +144,17 @@ impl MeshSpec {
                 size_mm: millimetres(*size),
                 subdivisions: *subdivisions,
             },
+            Primitive::SphereQuadrant {
+                radius,
+                rings,
+                segments,
+                quadrant,
+            } => Self::SphereQuadrant {
+                radius_mm: millimetres(*radius),
+                rings: *rings,
+                segments: *segments,
+                quadrant: *quadrant,
+            },
         }
     }
 
@@ -166,6 +188,7 @@ impl MeshSpec {
             Self::Cylinder { radius_mm, .. } | Self::Cone { radius_mm, .. } => {
                 2.0 * *radius_mm as f32 / 1000.0
             }
+            Self::SphereQuadrant { radius_mm, .. } => 2.0 * *radius_mm as f32 / 1000.0,
             Self::Plane { size_mm, .. } => *size_mm as f32 / 1000.0,
             Self::Obj { .. } | Self::Gltf { .. } => 1.0,
         }
@@ -216,6 +239,17 @@ impl MeshSpec {
                 size: *size_mm as f32 / 1000.0,
                 subdivisions: *subdivisions,
             }),
+            Self::SphereQuadrant {
+                radius_mm,
+                rings,
+                segments,
+                quadrant,
+            } => Some(Primitive::SphereQuadrant {
+                radius: *radius_mm as f32 / 1000.0,
+                rings: *rings,
+                segments: *segments,
+                quadrant: *quadrant,
+            }),
             Self::Obj { .. } | Self::Gltf { .. } => None,
         }
     }
@@ -242,6 +276,9 @@ pub struct PlayInstance {
     pub transform: m3::Transform3D,
     /// Its surface: colour, emissive, metalness and roughness.
     pub material: m3_material::Material,
+    /// The material's texture, resolved against the project root. `None` draws flat
+    /// colour.
+    pub texture: Option<PathBuf>,
     /// The node it came from, for logs.
     pub node: u64,
 }
@@ -336,7 +373,7 @@ impl PlayPlan {
             if !meshes.contains(&spec) {
                 meshes.push(spec.clone());
             }
-            instances.push(instance(scene, node, spec));
+            instances.push(instance(scene, node, spec, base));
         }
 
         Self {
@@ -377,12 +414,18 @@ fn bounds_of(instances: &[PlayInstance]) -> Option<([f32; 3], [f32; 3])> {
     min[0].is_finite().then_some((min, max))
 }
 
-fn instance(scene: &Scene, node: &SceneNode, mesh: MeshSpec) -> PlayInstance {
+fn instance(scene: &Scene, node: &SceneNode, mesh: MeshSpec, base: Option<&Path>) -> PlayInstance {
     let world = crate::editor::viewport::world_transform(scene, node);
     PlayInstance {
         mesh,
         transform: world.to_transform3d(),
         material: node.material.to_material(),
+        texture: node
+            .material
+            .texture
+            .clone()
+            .filter(|path| !path.is_empty())
+            .map(|path| resolve(base, PathBuf::from(path))),
         node: node.id.raw(),
     }
 }

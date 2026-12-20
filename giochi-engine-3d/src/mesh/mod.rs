@@ -15,7 +15,7 @@ mod vertex;
 pub use gltf_loader::{load_gltf, load_gltf_from_slice, GltfMaterial, GltfModel, GltfPrimitive};
 pub use gpu_mesh::{Mesh, MeshPart, SubMesh, FORCE_NO_VAO_ENV};
 pub use obj_loader::{load_obj, load_obj_primitives, ObjMaterial, ObjPrimitive};
-pub use primitives::{cone, cube, cylinder, plane, sphere};
+pub use primitives::{cone, cube, cylinder, plane, sphere, sphere_quadrant, SphereQuadrant};
 pub use skin::{SkinVertex, INFLUENCES, MAX_BONES};
 pub use static_batch::{supports_u32_indices, StaticBatch, StaticBatchBuilder};
 pub use vertex::{needs_normal_repair, prepare_normals, Vertex};

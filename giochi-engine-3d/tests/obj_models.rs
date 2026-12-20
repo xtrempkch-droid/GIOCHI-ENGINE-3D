@@ -223,7 +223,7 @@ fn an_obj_model_draws_textured_with_its_own_geometry() {
             texture,
             &Transform3D::IDENTITY,
             &camera,
-            Color3D::WHITE,
+            &giochi_engine_3d::render3d::Material::DEFAULT,
         )
         .expect("draw"));
     let error = render.take_gl_error();

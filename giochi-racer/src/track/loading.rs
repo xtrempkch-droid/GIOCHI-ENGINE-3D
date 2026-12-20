@@ -285,7 +285,8 @@ fn collider_for(shape: &DrawShape, world: &Transform3D) -> Option<StaticCollider
             position: world.position,
             rotation: world.rotation,
         },
-        DrawShape::Primitive(Primitive::Sphere { .. }) => StaticCollider {
+        DrawShape::Primitive(Primitive::Sphere { .. })
+        | DrawShape::Primitive(Primitive::SphereQuadrant { .. }) => StaticCollider {
             shape: ColliderShape::ball((half_x * scale.max_element()).max(1e-3)),
             position: world.position,
             rotation: world.rotation,

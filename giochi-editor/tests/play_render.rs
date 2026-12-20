@@ -91,6 +91,14 @@ fn the_scene_reaches_the_three_d_renderer() {
                     } => render
                         .create_cone_mesh(radius, height, segments)
                         .expect("cone"),
+                    giochi_engine_3d::scene::Primitive::SphereQuadrant {
+                        radius,
+                        rings,
+                        segments,
+                        quadrant,
+                    } => render
+                        .create_sphere_quadrant_mesh(radius, rings, segments, quadrant)
+                        .expect("quadrant"),
                     giochi_engine_3d::scene::Primitive::Plane { size, subdivisions } => {
                         render.create_plane_mesh(size, subdivisions).expect("plane")
                     }

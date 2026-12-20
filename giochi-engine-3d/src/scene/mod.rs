@@ -309,6 +309,30 @@ pub enum Primitive {
         #[serde(default = "default_segments")]
         segments: u32,
     },
+    /// One quarter of a UV sphere, for a surface split into four materials.
+    ///
+    /// Four of these with the four [`SphereQuadrant`]s close into one sphere with hard
+    /// seams — a material showcase's base. `rings`/`segments` are the full sphere's
+    /// counts so the quarters share their seams exactly; even counts make exact
+    /// quarters.
+    SphereQuadrant {
+        /// Radius.
+        #[serde(default = "unit_size")]
+        radius: f32,
+        /// The full sphere's horizontal bands.
+        #[serde(default = "default_rings")]
+        rings: u32,
+        /// The full sphere's vertical segments.
+        #[serde(default = "default_segments")]
+        segments: u32,
+        /// Which quarter this is.
+        #[serde(default = "default_quadrant")]
+        quadrant: crate::mesh::SphereQuadrant,
+    },
+}
+
+fn default_quadrant() -> crate::mesh::SphereQuadrant {
+    crate::mesh::SphereQuadrant::TopLeft
 }
 
 fn unit_size() -> f32 {

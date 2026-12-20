@@ -473,3 +473,63 @@ fn cylinder_and_cone_round_trip_through_json_with_defaults() {
         }))
     );
 }
+
+#[test]
+fn sphere_quadrants_round_trip_with_the_quadrant_name() {
+    let mut scene = Scene::new("quadrants");
+    for quadrant in [
+        crate::mesh::SphereQuadrant::TopLeft,
+        crate::mesh::SphereQuadrant::BottomRight,
+    ] {
+        let mut node = scene.add_node(SceneNode::new(SceneNodeId::new(0), "Quarter"));
+        node.mesh = Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+            radius: 1.0,
+            rings: 32,
+            segments: 64,
+            quadrant,
+        }));
+        scene.replace_node(node);
+    }
+
+    let text = scene.to_json().expect("serialised");
+    let reloaded = Scene::from_json(&text).expect("reloaded");
+    assert_eq!(
+        reloaded.nodes[0].mesh,
+        Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+            radius: 1.0,
+            rings: 32,
+            segments: 64,
+            quadrant: crate::mesh::SphereQuadrant::TopLeft,
+        }))
+    );
+    assert_eq!(
+        reloaded.nodes[1].mesh,
+        Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+            radius: 1.0,
+            rings: 32,
+            segments: 64,
+            quadrant: crate::mesh::SphereQuadrant::BottomRight,
+        }))
+    );
+
+    // A hand-written file needs only the kind; the quadrant defaults to top-left.
+    let json = r#"{
+        "format": "giochi-scene",
+        "version": 1,
+        "nodes": [{
+            "id": 1,
+            "name": "Q",
+            "mesh": {"primitive": {"kind": "sphere_quadrant", "quadrant": "bottom_left"}}
+        }]
+    }"#;
+    let scene = Scene::from_json(json).expect("quadrant loads");
+    assert_eq!(
+        scene.nodes[0].mesh,
+        Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+            radius: 1.0,
+            rings: 16,
+            segments: 24,
+            quadrant: crate::mesh::SphereQuadrant::BottomLeft,
+        }))
+    );
+}

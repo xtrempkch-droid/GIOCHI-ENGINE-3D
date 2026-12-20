@@ -86,7 +86,10 @@ impl BuiltinShader {
     /// uniforms to `flat` is not an error (an unknown uniform is skipped) but is
     /// silently nothing, so it is worth being able to ask.
     pub fn reads_lighting(self) -> bool {
-        matches!(self, Self::Phong | Self::Instanced | Self::Skinned)
+        matches!(
+            self,
+            Self::Phong | Self::Instanced | Self::Skinned | Self::Textured
+        )
     }
 
     /// Whether the shader takes its model matrix from per-instance attributes.
@@ -315,9 +318,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_phong_shader_reads_the_lighting_uniforms() {
+    fn only_the_lit_shaders_read_the_lighting_uniforms() {
         assert!(BuiltinShader::Phong.reads_lighting());
+        assert!(BuiltinShader::Textured.reads_lighting());
         assert!(!BuiltinShader::Flat.reads_lighting());
-        assert!(!BuiltinShader::Textured.reads_lighting());
     }
 }

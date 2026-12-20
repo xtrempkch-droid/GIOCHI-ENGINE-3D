@@ -106,6 +106,8 @@ pub struct HierarchyAction {
     pub reparent: Option<(SceneNodeId, Option<SceneNodeId>)>,
     /// A kind was chosen from the create menu.
     pub create: Option<crate::editor::node_edit::NewNodeKind>,
+    /// A showcase object was chosen from the create menu.
+    pub showcase: Option<crate::editor::node_edit::ShowcaseKind>,
     /// Delete was chosen for a node.
     pub delete: Option<SceneNodeId>,
     /// Duplicate was chosen for a node.
@@ -119,6 +121,7 @@ impl HierarchyAction {
             && self.focus.is_none()
             && self.reparent.is_none()
             && self.create.is_none()
+            && self.showcase.is_none()
             && self.delete.is_none()
             && self.duplicate.is_none()
     }
@@ -168,6 +171,17 @@ pub fn draw(
             for kind in crate::editor::node_edit::NEW_NODE_KINDS {
                 if ui.button(kind.label()).clicked() {
                     action.create = Some(kind);
+                    ui.close();
+                }
+            }
+            ui.separator();
+            for kind in crate::editor::node_edit::ShowcaseKind::ALL {
+                if ui
+                    .button(kind.label())
+                    .on_hover_text(kind.description())
+                    .clicked()
+                {
+                    action.showcase = Some(kind);
                     ui.close();
                 }
             }
@@ -222,6 +236,9 @@ pub fn draw(
 
     if let Some(kind) = action.create {
         state.create_node(kind);
+    }
+    if let Some(kind) = action.showcase {
+        state.create_showcase(kind);
     }
     if let Some(id) = action.delete {
         // Acting on one row deletes that row and its subtree, not the whole selection: the

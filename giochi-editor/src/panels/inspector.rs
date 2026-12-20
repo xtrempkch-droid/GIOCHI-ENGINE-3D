@@ -243,6 +243,7 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
         Some(MeshSource::Primitive(Primitive::Sphere { .. })) => "sphere",
         Some(MeshSource::Primitive(Primitive::Cylinder { .. })) => "cylinder",
         Some(MeshSource::Primitive(Primitive::Cone { .. })) => "cone",
+        Some(MeshSource::Primitive(Primitive::SphereQuadrant { .. })) => "quadrant",
         Some(MeshSource::Primitive(Primitive::Plane { .. })) => "plane",
         Some(MeshSource::Obj(_)) => "obj",
         Some(MeshSource::Gltf(_)) => "gltf",
@@ -253,7 +254,7 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
         .selected_text(&kind)
         .show_ui(ui, |ui| {
             for option in [
-                "none", "cube", "sphere", "cylinder", "cone", "plane", "obj", "gltf",
+                "none", "cube", "sphere", "cylinder", "cone", "quadrant", "plane", "obj", "gltf",
             ] {
                 changed |= ui
                     .selectable_value(&mut kind, option.to_owned(), option)
@@ -278,6 +279,12 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
                 radius: 0.5,
                 height: 1.0,
                 segments: 24,
+            })),
+            "quadrant" => Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+                radius: 1.0,
+                rings: 16,
+                segments: 24,
+                quadrant: giochi_engine_3d::mesh::SphereQuadrant::TopLeft,
             })),
             "plane" => Some(MeshSource::Primitive(Primitive::Plane {
                 size: 10.0,
@@ -389,6 +396,62 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
                         .prefix("segments "),
                 )
                 .changed();
+        }
+        Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+            radius,
+            rings,
+            segments,
+            quadrant,
+        })) => {
+            changed |= ui
+                .add(
+                    egui::DragValue::new(radius)
+                        .speed(0.05)
+                        .range(0.01..=1000.0)
+                        .prefix("radius "),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(rings)
+                        .speed(0.2)
+                        .range(4..=128)
+                        .prefix("rings "),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(segments)
+                        .speed(0.2)
+                        .range(4..=128)
+                        .prefix("segments "),
+                )
+                .changed();
+            ui.label(
+                egui::RichText::new(
+                    "the full sphere's counts — four quadrants with the same numbers \
+                     close into one sphere",
+                )
+                .small()
+                .color(ui.visuals().weak_text_color()),
+            );
+            let mut chosen = *quadrant;
+            egui::ComboBox::from_id_salt("inspector-quadrant")
+                .selected_text(chosen.label())
+                .show_ui(ui, |ui| {
+                    for option in giochi_engine_3d::mesh::SphereQuadrant::ALL {
+                        if ui
+                            .selectable_label(chosen == option, option.label())
+                            .clicked()
+                        {
+                            chosen = option;
+                        }
+                    }
+                });
+            if chosen != *quadrant {
+                *quadrant = chosen;
+                changed = true;
+            }
         }
         Some(MeshSource::Primitive(Primitive::Plane { size, subdivisions })) => {
             changed |= ui

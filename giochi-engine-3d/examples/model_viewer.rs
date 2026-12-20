@@ -238,7 +238,14 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         render.begin_frame(&window);
         match texture {
             Some(handle) => {
-                render.draw_mesh_textured(mesh, shader, handle, &model, &camera, Color3D::WHITE)?;
+                render.draw_mesh_textured(
+                    mesh,
+                    shader,
+                    handle,
+                    &model,
+                    &camera,
+                    &giochi_engine_3d::render3d::Material::DEFAULT,
+                )?;
             }
             None => {
                 render.draw_mesh_colored(

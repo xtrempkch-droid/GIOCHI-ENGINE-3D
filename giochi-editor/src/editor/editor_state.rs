@@ -866,6 +866,76 @@ impl EditorState {
         }
     }
 
+    /// Creates a showcase object: a sphere split into four quadrant materials, or a
+    /// sphere studded with glass-like droplets.
+    ///
+    /// Both build a small tree (a group with children) and commit it as **one** undo
+    /// step. The quadrant showcase writes its procedural textures into the project's
+    /// assets when a project is open; without one the same scene is built with flat
+    /// colours, and the status line says why.
+    pub fn create_showcase(&mut self, kind: crate::editor::node_edit::ShowcaseKind) {
+        if self.scene.is_none() {
+            self.report(Status::warning("No scene open"));
+            return;
+        }
+        // The procedural textures are resolved before the scene is borrowed: reporting
+        // a failure needs `&mut self`, and the node builders only need `&Scene` for
+        // unique names.
+        let textures = match kind {
+            crate::editor::node_edit::ShowcaseKind::MaterialSphere => match self.project.as_ref() {
+                Some(project) => {
+                    match crate::editor::node_edit::ensure_showcase_textures(project) {
+                        Ok(paths) => Some(paths),
+                        Err(error) => {
+                            self.report(Status::warning(format!(
+                                "could not write procedural textures: {error}"
+                            )));
+                            Some(std::collections::HashMap::new())
+                        }
+                    }
+                }
+                None => {
+                    self.report(Status::warning(
+                        "no project open — building the showcase with flat colours; \
+                             open a project to get the procedural textures",
+                    ));
+                    None
+                }
+            },
+            crate::editor::node_edit::ShowcaseKind::DropletSphere => None,
+        };
+
+        let Some(scene) = self.scene.as_ref() else {
+            return;
+        };
+        let nodes = match kind {
+            crate::editor::node_edit::ShowcaseKind::MaterialSphere => {
+                crate::editor::node_edit::material_sphere_nodes(scene, textures.as_ref())
+            }
+            crate::editor::node_edit::ShowcaseKind::DropletSphere => {
+                crate::editor::node_edit::droplet_sphere_nodes(
+                    scene,
+                    crate::editor::node_edit::DROPLET_COUNT,
+                )
+            }
+        };
+
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
+        // Insert parents first: a child whose parent id is not yet in the scene would
+        // make the tree snapshot drop it to the root.
+        for node in &nodes {
+            let _ = scene.insert_node(node.clone());
+        }
+        let primary = nodes.first().map(|node| node.id);
+        self.select(primary);
+        let label = format!("Add {}", kind.label());
+        self.apply_command(Box::new(crate::editor::command::AddNodes::new(
+            nodes, label,
+        )));
+    }
+
     /// The node a gizmo should attach to: the primary selection, if exactly one object is
     /// selected and it exists in the scene.
     pub fn gizmo_target(&self) -> Option<&giochi_engine_3d::scene::SceneNode> {

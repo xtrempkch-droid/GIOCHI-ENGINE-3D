@@ -775,6 +775,21 @@ impl RenderContext3D {
         self.create_mesh(&vertices, &indices)
     }
 
+    /// Uploads one quarter of a procedural UV sphere.
+    ///
+    /// `rings`/`segments` are the full sphere's counts, so the four quarters close
+    /// into one sphere with shared seams (see [`crate::mesh::sphere_quadrant`]).
+    pub fn create_sphere_quadrant_mesh(
+        &mut self,
+        radius: f32,
+        rings: u32,
+        segments: u32,
+        quadrant: crate::mesh::SphereQuadrant,
+    ) -> Result3D<MeshHandle> {
+        let (vertices, indices) = crate::mesh::sphere_quadrant(radius, rings, segments, quadrant);
+        self.create_mesh(&vertices, &indices)
+    }
+
     /// Loads an OBJ file and uploads it.
     ///
     /// The path is remembered, which is what makes [`Self::reload_mesh`] possible.
@@ -1676,15 +1691,17 @@ impl RenderContext3D {
         Ok(true)
     }
 
-    /// Draws `mesh` sampling `texture`, with `tint` multiplied over the sample.
+    /// Draws `mesh` sampling `texture`, shaded with `material`.
     ///
     /// `shader` must declare `uniform sampler2D u_texture` — [`BuiltinShader::Textured`]
     /// does, and a custom shader may. The texture is bound to unit 0 and the sampler
     /// uniform is pointed at it; binding one without the other is a black mesh with no
     /// GL error, which is why both happen inside this function.
     ///
-    /// `tint` is multiplied into the sampled colour, so [`Color3D::WHITE`] shows the
-    /// image unchanged and a lower alpha fades it.
+    /// The lighting term is the same Phong-lite [`Self::draw_mesh_material`] uses:
+    /// `material` supplies the tint over the sampled colour, the roughness/shininess
+    /// highlight and the metalness, so a textured surface shades like the surface it
+    /// represents and not like a screen with a picture on it.
     ///
     /// Returns `false` when any of the three handles is unknown.
     pub fn draw_mesh_textured(
@@ -1694,7 +1711,7 @@ impl RenderContext3D {
         texture: TextureHandle,
         model: &Transform3D,
         camera: &Camera3D,
-        tint: Color3D,
+        material: &Material,
     ) -> Result3D<bool> {
         let Some(mesh) = self.meshes.get(mesh) else {
             return Ok(false);
@@ -1715,8 +1732,21 @@ impl RenderContext3D {
         self.bind_and_upload(&program, model, camera)?;
 
         let gl = self.gl.glow();
+        // The sampled colour is tinted by the material's base colour, exactly as
+        // `draw_mesh_material` tints its flat colour; the same per-material uniforms
+        // follow, so the two paths shade identically.
+        program.set_color(gl, "u_tint", material.base_color.clamped());
+        let emissive = material.emissive.clamped();
+        program.set_vec3(
+            gl,
+            "u_emissive",
+            Vec3::new(emissive.r, emissive.g, emissive.b),
+        );
+        program.set_f32(gl, "u_metallic", material.metallic.clamp(0.0, 1.0));
+        if (material.roughness - Material::ROUGHNESS_FROM_SHININESS).abs() > f32::EPSILON {
+            program.set_f32(gl, "u_shininess", material.resolved_shininess());
+        }
         program.set_texture(gl, "u_texture", texture.gl_name(), 0);
-        program.set_color(gl, "u_tint", tint.clamped());
 
         mesh.draw(gl, &program);
 

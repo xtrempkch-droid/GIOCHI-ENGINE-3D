@@ -358,6 +358,17 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
                             ui.close();
                         }
                     }
+                    ui.separator();
+                    for kind in crate::editor::node_edit::ShowcaseKind::ALL {
+                        if ui
+                            .button(kind.label())
+                            .on_hover_text(kind.description())
+                            .clicked()
+                        {
+                            state.create_showcase(kind);
+                            ui.close();
+                        }
+                    }
                 });
                 let has_selection = !state.selected.is_empty();
                 if ui

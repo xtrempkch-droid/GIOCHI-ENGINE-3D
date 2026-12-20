@@ -21,6 +21,35 @@ sem importar modelos. `Primitive` ganha `Cylinder { radius, height, segments }` 
 - O racer reconhece-as como cenário (`DrawShape::Primitive`) e usa uma cápsula como
   colisor, a forma sólida mais próxima do cilindro.
 
+### Adicionado — showcase de materiais no editor (criar em qualidade "estúdio")
+
+O menu de criar ganha dois objetos compostos, por detrás de `Edit > Create`:
+
+- **Material Sphere (4 quadrants).** Uma esfera dividida em quatro quartos com
+  **seams duros**: metal escovado escuro (metallic 0.9, roughness 0.28), trama de juta,
+  linho claro e madeira com veios e fissuras. A nova primitiva
+  `Primitive::SphereQuadrant` fecha os quatro quartos numa esfera sem fendas, e o
+  formato de cena guarda o quadrante (`top_left`, `top_right`, …). Com um projeto
+  aberto, o editor gera as quatro **texturas procedurais** (metal escovado com riscos,
+  trama fio-a-fio, linho salpicado, madeira com anéis/veios/fissuras — 256×256,
+  determinísticas, escritas como BMP) em `assets/textures/procedural/` e liga-as aos
+  materiais; sem projeto, a mesma cena nasce com cores lisas e a barra de estado diz
+  porquê.
+- **Droplet Sphere.** Uma esfera com 22 gotas tipo vidro espalhadas por uma
+  distribuição de Fibonacci (metade junto ao equador, metade no topo), embutidas na
+  superfície e com highlight especular apertado — "molhadas" no Phong-lite do motor
+  (a transmissão real fica para um shader futuro, ADR-074).
+
+Os dois nascem como um grupo com filhos, selecionados, e são **um** passo de undo.
+
+O shader texturizado (`BuiltinShader::Textured`) passou do flat fixo para o mesmo
+Phong-lite do material (specular, roughness/shininess, metallic, emissive, fog), e
+`draw_mesh_textured` agora recebe um `Material` — a diferença entre um tecido que
+parece uma imagem e um tecido que parece tecido é o highlight. O preview 3D desenha
+texturas de cena (com fallback para cor lisa quando o ficheiro falta) e um **estúdio
+procedural**: fundo com gradiente radial e chão com sombra de contacto suave, ambos
+gerados e dimensionados pelos bounds da cena.
+
 ### Corrigido — atalhos duplicados no menu (editor)
 
 `Play  F5`, `Duplicate  Ctrl+D` e `Delete  Del` escreviam o atalho no próprio rótulo

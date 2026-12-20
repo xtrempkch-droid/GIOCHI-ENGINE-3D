@@ -12,6 +12,7 @@ pub mod icons;
 pub mod layout;
 pub mod node_edit;
 pub mod orbit_camera;
+pub mod procedural;
 pub mod theme;
 pub mod viewport;
 

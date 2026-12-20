@@ -21,8 +21,11 @@
 //! the original — with a small offset so it does not hide exactly behind it.
 
 use giochi_engine_3d::scene::{
-    CameraDesc, LightDesc, MeshSource, NodeTransform, Primitive, Scene, SceneNode, SceneNodeId,
+    CameraDesc, LightDesc, MaterialDesc, MeshSource, NodeTransform, Primitive, Scene, SceneNode,
+    SceneNodeId,
 };
+
+use crate::editor::procedural::Preset;
 
 /// What "create" can make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,6 +340,270 @@ pub fn at(position: [f32; 3]) -> NodeTransform {
     }
 }
 
+// ---- Material showcase -------------------------------------------------------
+
+/// A showcase object the create menu offers: several nodes built together as one
+/// editable object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowcaseKind {
+    /// A sphere split into four quadrant materials (metal, weave, linen, wood).
+    MaterialSphere,
+    /// A sphere studded with glass-like droplets.
+    DropletSphere,
+}
+
+impl ShowcaseKind {
+    /// Every kind, in the order the menu lists them.
+    pub const ALL: [ShowcaseKind; 2] = [ShowcaseKind::MaterialSphere, ShowcaseKind::DropletSphere];
+
+    /// The menu label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MaterialSphere => "Material Sphere (4 quadrants)",
+            Self::DropletSphere => "Droplet Sphere",
+        }
+    }
+
+    /// The mouse-over description.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::MaterialSphere => {
+                "A sphere with four materials — brushed metal, jute weave, linen and \
+                 cracked wood — and the procedural textures that give them their look"
+            }
+            Self::DropletSphere => {
+                "A sphere studded with glass-like droplets, scattered by a Fibonacci \
+                 distribution biased to the equator and the top"
+            }
+        }
+    }
+}
+
+/// One quadrant of the material showcase sphere: the quadrant's material, with the
+/// procedural texture it uses when the project can hold one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuadrantMaterial {
+    /// Which quarter of the sphere.
+    pub quadrant: giochi_engine_3d::mesh::SphereQuadrant,
+    /// The material.
+    pub material: MaterialDesc,
+    /// The procedural texture the quadrant wants.
+    pub preset: Preset,
+}
+
+/// The four materials of a material showcase sphere, matching the target spec:
+/// dark brushed metal, jute weave, light linen and cracked wood.
+pub fn showcase_materials() -> [QuadrantMaterial; 4] {
+    [
+        QuadrantMaterial {
+            quadrant: giochi_engine_3d::mesh::SphereQuadrant::TopLeft,
+            material: MaterialDesc {
+                base_color: [0.16, 0.17, 0.19, 1.0],
+                specular: 0.65,
+                metallic: 0.9,
+                roughness: 0.28,
+                ..MaterialDesc::default()
+            },
+            preset: Preset::BrushedMetal,
+        },
+        QuadrantMaterial {
+            quadrant: giochi_engine_3d::mesh::SphereQuadrant::TopRight,
+            material: MaterialDesc {
+                base_color: [0.72, 0.62, 0.45, 1.0],
+                specular: 0.25,
+                metallic: 0.0,
+                roughness: 0.75,
+                ..MaterialDesc::default()
+            },
+            preset: Preset::Weave,
+        },
+        QuadrantMaterial {
+            quadrant: giochi_engine_3d::mesh::SphereQuadrant::BottomLeft,
+            material: MaterialDesc {
+                base_color: [0.92, 0.90, 0.84, 1.0],
+                specular: 0.2,
+                metallic: 0.0,
+                roughness: 0.82,
+                ..MaterialDesc::default()
+            },
+            preset: Preset::Linen,
+        },
+        QuadrantMaterial {
+            quadrant: giochi_engine_3d::mesh::SphereQuadrant::BottomRight,
+            material: MaterialDesc {
+                base_color: [0.60, 0.42, 0.26, 1.0],
+                specular: 0.3,
+                metallic: 0.0,
+                roughness: 0.55,
+                ..MaterialDesc::default()
+            },
+            preset: Preset::Wood,
+        },
+    ]
+}
+
+/// The nodes of a material showcase sphere, group first, then the four quadrants as its
+/// children.
+///
+/// `textures` maps a preset to the path a scene stores for it (relative to the project
+/// root); `None` draws flat colours, which is what happens without a project to write
+/// the files into.
+pub fn material_sphere_nodes(
+    scene: &Scene,
+    textures: Option<&std::collections::HashMap<Preset, String>>,
+) -> Vec<SceneNode> {
+    let mut group = SceneNode::new(SceneNodeId::new(0), "Material Sphere");
+    group.name = unique_name(scene, &group.name);
+    let group_id = group.id;
+
+    let mut nodes = vec![group];
+    for quadrant in showcase_materials() {
+        let mut node = SceneNode::new(SceneNodeId::new(0), quadrant.preset_name());
+        node.name = unique_name(scene, &node.name);
+        node.parent = Some(group_id);
+        node.mesh = Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+            radius: 1.0,
+            rings: 32,
+            segments: 64,
+            quadrant: quadrant.quadrant,
+        }));
+        node.material = quadrant.material.clone();
+        if let Some(texture) = textures.and_then(|map| map.get(&quadrant.preset)) {
+            node.material.texture = Some(texture.clone());
+        }
+        nodes.push(node);
+    }
+    nodes
+}
+
+impl QuadrantMaterial {
+    /// The node name the quadrant gets, from its preset.
+    fn preset_name(&self) -> &'static str {
+        match self.preset {
+            Preset::BrushedMetal => "Brushed Metal",
+            Preset::Weave => "Jute Weave",
+            Preset::Linen => "Linen",
+            Preset::Wood => "Cracked Wood",
+            Preset::RadialGradient | Preset::SoftShadow => "Quadrant",
+        }
+    }
+}
+
+/// How many droplets the droplet sphere scatters.
+pub const DROPLET_COUNT: usize = 22;
+/// The smallest droplet radius.
+pub const DROPLET_RADIUS_MIN: f32 = 0.025;
+/// The largest droplet radius.
+pub const DROPLET_RADIUS_MAX: f32 = 0.09;
+/// How deep a droplet sits in the base sphere, so it is embedded rather than perched.
+pub const DROPLET_EMBED_DEPTH: f32 = 0.015;
+/// The base sphere's radius.
+pub const DROPLET_BASE_RADIUS: f32 = 1.0;
+
+/// Where the droplets sit: `(direction, radius)` pairs on the unit sphere.
+///
+/// The distribution is a Fibonacci sphere — the golden-angle spiral, which spreads N
+/// points evenly without clustering at the poles — with half the droplets biased toward
+/// the equator and half toward the top, as a showcase wants: a ring of beads around the
+/// middle and a crown at the top.
+pub fn droplet_placements(count: usize) -> Vec<([f32; 3], f32)> {
+    let golden_angle = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
+    let mut placements = Vec::with_capacity(count);
+    for index in 0..count {
+        let t = (index as f32 + 0.5) / count as f32;
+        let mut y = 1.0 - 2.0 * t;
+        // Half the droplets hug the equator, half climb toward the top. The second
+        // half takes the absolute value, so "top" is the top — the sign of `y` alone
+        // would scatter them onto both poles.
+        if index % 2 == 0 {
+            y *= 0.18;
+        } else {
+            y = y.abs() * 0.55 + 0.45;
+        }
+        let radius_xy = (1.0 - y * y).max(0.0).sqrt();
+        let theta = golden_angle * index as f32;
+        let direction = [radius_xy * theta.cos(), y, radius_xy * theta.sin()];
+        let radius = DROPLET_RADIUS_MIN + (DROPLET_RADIUS_MAX - DROPLET_RADIUS_MIN) * t;
+        placements.push((direction, radius));
+    }
+    placements
+}
+
+/// The nodes of a droplet sphere: the base sphere first, then the droplets as its
+/// children, each embedded in the surface with a glass-like material.
+pub fn droplet_sphere_nodes(scene: &Scene, count: usize) -> Vec<SceneNode> {
+    let mut base = SceneNode::new(SceneNodeId::new(0), "Droplet Sphere");
+    base.name = unique_name(scene, &base.name);
+    base.mesh = Some(MeshSource::Primitive(Primitive::Sphere {
+        radius: DROPLET_BASE_RADIUS,
+        rings: 64,
+        segments: 96,
+    }));
+    base.material = MaterialDesc {
+        base_color: [0.85, 0.87, 0.90, 1.0],
+        specular: 0.3,
+        roughness: 0.4,
+        ..MaterialDesc::default()
+    };
+    let base_id = base.id;
+
+    let mut nodes = vec![base];
+    for (index, (direction, radius)) in droplet_placements(count).into_iter().enumerate() {
+        let mut droplet = SceneNode::new(SceneNodeId::new(0), format!("Droplet {index}"));
+        droplet.parent = Some(base_id);
+        droplet.mesh = Some(MeshSource::Primitive(Primitive::Sphere {
+            radius,
+            rings: 12,
+            segments: 16,
+        }));
+        // Dielectric glass, approximated in Phong-lite: a mirror-tight highlight and a
+        // faint blue body. Real transmission needs a shader pass the engine does not
+        // have yet (ADR-074), so the droplet reads as wet rather than as transparent.
+        droplet.material = MaterialDesc {
+            base_color: [0.72, 0.82, 0.94, 1.0],
+            specular: 1.0,
+            roughness: 0.05,
+            ..MaterialDesc::default()
+        };
+        // The centre sits just below the surface, so the droplet is embedded.
+        let centre = DROPLET_BASE_RADIUS + radius - DROPLET_EMBED_DEPTH;
+        droplet.transform.position = [
+            direction[0] * centre,
+            direction[1] * centre,
+            direction[2] * centre,
+        ];
+        nodes.push(droplet);
+    }
+    nodes
+}
+
+/// Writes the showcase's procedural textures into `assets/textures/procedural/` and
+/// returns the relative path each preset maps to. Existing files are reused, so
+/// generating the same showcase twice does not spam copies.
+pub fn ensure_showcase_textures(
+    project: &crate::project::Project,
+) -> Result<std::collections::HashMap<Preset, String>, String> {
+    let folder = project.assets_dir().join("textures").join("procedural");
+    std::fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+
+    let mut paths = std::collections::HashMap::new();
+    for preset in [
+        Preset::BrushedMetal,
+        Preset::Weave,
+        Preset::Linen,
+        Preset::Wood,
+    ] {
+        let path = folder.join(preset.file_name());
+        if !path.exists() {
+            std::fs::write(&path, preset.generate().bytes)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        let relative = project.relative_to_root(&path).replace('\\', "/");
+        paths.insert(preset, relative);
+    }
+    Ok(paths)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +831,128 @@ mod tests {
         assert_eq!(depth(&scene, SceneNodeId(1)), 0);
         assert_eq!(depth(&scene, SceneNodeId(2)), 1);
         assert_eq!(depth(&scene, SceneNodeId(3)), 2);
+    }
+
+    #[test]
+    fn a_material_sphere_is_a_group_of_four_quadrants() {
+        let scene = Scene::new("showcase");
+        let nodes = material_sphere_nodes(&scene, None);
+        assert_eq!(nodes.len(), 5, "the group and its four quadrants");
+
+        let group = &nodes[0];
+        assert_eq!(group.kind(), "group");
+        for quadrant in &nodes[1..] {
+            assert_eq!(quadrant.parent, Some(group.id));
+            let Some(MeshSource::Primitive(Primitive::SphereQuadrant {
+                radius,
+                rings,
+                segments,
+                ..
+            })) = quadrant.mesh
+            else {
+                panic!("a quadrant node has a quadrant mesh");
+            };
+            assert_eq!((radius, rings, segments), (1.0, 32, 64));
+            assert!(
+                quadrant.material.texture.is_none(),
+                "no textures without files"
+            );
+        }
+
+        // The four quadrants are distinct and the metals differ from the fabrics.
+        let metallic = nodes[1].material.metallic;
+        assert!(metallic > 0.8, "the metal is metal");
+        assert_eq!(nodes[2].material.metallic, 0.0, "the weave is not");
+    }
+
+    #[test]
+    fn the_showcase_textures_land_in_the_materials() {
+        let mut scene = Scene::new("showcase");
+        let textures: std::collections::HashMap<Preset, String> = [
+            (
+                Preset::BrushedMetal,
+                "assets/textures/procedural/brushed_metal.bmp".to_owned(),
+            ),
+            (
+                Preset::Weave,
+                "assets/textures/procedural/weave.bmp".to_owned(),
+            ),
+            (
+                Preset::Linen,
+                "assets/textures/procedural/linen.bmp".to_owned(),
+            ),
+            (
+                Preset::Wood,
+                "assets/textures/procedural/wood.bmp".to_owned(),
+            ),
+        ]
+        .into();
+        let nodes = material_sphere_nodes(&scene, Some(&textures));
+        scene.add_node(nodes[0].clone());
+        let paths: Vec<&str> = nodes[1..]
+            .iter()
+            .map(|node| node.material.texture.as_deref().expect("texture"))
+            .collect();
+        assert_eq!(paths.len(), 4);
+        assert!(paths
+            .iter()
+            .all(|path| path.starts_with("assets/textures/procedural/")));
+        assert_eq!(paths[0], "assets/textures/procedural/brushed_metal.bmp");
+    }
+
+    #[test]
+    fn droplets_sit_on_the_surface_with_the_requested_sizes() {
+        let placements = droplet_placements(DROPLET_COUNT);
+        assert_eq!(placements.len(), DROPLET_COUNT);
+        for (direction, radius) in &placements {
+            let length = (direction[0] * direction[0]
+                + direction[1] * direction[1]
+                + direction[2] * direction[2])
+                .sqrt();
+            assert!((length - 1.0).abs() < 1e-4, "unit direction, got {length}");
+            assert!(
+                (*radius - DROPLET_RADIUS_MIN).abs() < 1e-6
+                    || (*radius >= DROPLET_RADIUS_MIN && *radius <= DROPLET_RADIUS_MAX),
+                "radius in range: {radius}"
+            );
+        }
+        // The bias: even indexes hug the equator, odd ones climb toward the top.
+        let near_equator = placements
+            .iter()
+            .step_by(2)
+            .filter(|(direction, _)| direction[1].abs() < 0.35)
+            .count();
+        let near_top = placements
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .filter(|(direction, _)| direction[1] > 0.6)
+            .count();
+        assert!(near_equator >= 8, "{near_equator} equator droplets");
+        assert!(near_top >= 8, "{near_top} top droplets");
+    }
+
+    #[test]
+    fn a_droplet_sphere_is_a_base_with_embedded_droplets() {
+        let scene = Scene::new("droplets");
+        let nodes = droplet_sphere_nodes(&scene, 6);
+        assert_eq!(nodes.len(), 7);
+        assert_eq!(nodes[0].name, "Droplet Sphere");
+        for droplet in &nodes[1..] {
+            assert_eq!(droplet.parent, Some(nodes[0].id));
+            let position = droplet.transform.position;
+            let distance =
+                (position[0] * position[0] + position[1] * position[1] + position[2] * position[2])
+                    .sqrt();
+            // Embedded: below the base radius plus the droplet's own radius.
+            assert!(
+                distance < DROPLET_BASE_RADIUS + DROPLET_RADIUS_MAX,
+                "droplet centre at {distance} is floating"
+            );
+            assert!(
+                distance > DROPLET_BASE_RADIUS * 0.9,
+                "droplet centre at {distance} is buried"
+            );
+        }
     }
 }

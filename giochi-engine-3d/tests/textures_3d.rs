@@ -94,7 +94,14 @@ fn a_procedural_texture_is_sampled_by_a_mesh() {
     let camera = Camera3D::new().with_aspect(1.0);
     let model = Transform3D::from_translation(Vec3::new(0.0, 0.0, -5.0));
     assert!(render
-        .draw_mesh_textured(mesh, shader, texture, &model, &camera, Color3D::WHITE)
+        .draw_mesh_textured(
+            mesh,
+            shader,
+            texture,
+            &model,
+            &camera,
+            &giochi_engine_3d::render3d::Material::DEFAULT
+        )
         .expect("draw"));
 
     let error = render.take_gl_error();
@@ -168,7 +175,14 @@ fn an_invalid_texture_handle_draws_nothing_and_reports_no_size() {
 
     render.begin_frame(&window);
     let drew = render
-        .draw_mesh_textured(mesh, shader, 99, &model, &camera, Color3D::WHITE)
+        .draw_mesh_textured(
+            mesh,
+            shader,
+            99,
+            &model,
+            &camera,
+            &giochi_engine_3d::render3d::Material::DEFAULT,
+        )
         .expect("an unknown handle is Ok(false), not an error");
     assert!(!drew);
 
