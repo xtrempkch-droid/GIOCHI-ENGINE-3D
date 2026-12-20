@@ -279,6 +279,8 @@ pub struct PlayInstance {
     /// The material's texture, resolved against the project root. `None` draws flat
     /// colour.
     pub texture: Option<PathBuf>,
+    /// Clearcoat, transmission and anisotropy, from the node's material description.
+    pub shading: giochi_engine_3d::render3d::Shading,
     /// The node it came from, for logs.
     pub node: u64,
 }
@@ -426,6 +428,7 @@ fn instance(scene: &Scene, node: &SceneNode, mesh: MeshSpec, base: Option<&Path>
             .clone()
             .filter(|path| !path.is_empty())
             .map(|path| resolve(base, PathBuf::from(path))),
+        shading: node.material.to_shading(),
         node: node.id.raw(),
     }
 }

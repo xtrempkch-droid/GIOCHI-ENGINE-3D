@@ -533,3 +533,105 @@ fn sphere_quadrants_round_trip_with_the_quadrant_name() {
         }))
     );
 }
+
+#[test]
+fn clearcoat_transmission_and_anisotropy_round_trip_through_json() {
+    let mut scene = Scene::new("coated");
+    let mut node = scene.add_node(SceneNode::new(SceneNodeId::new(0), "Lacquer"));
+    node.material = MaterialDesc {
+        base_color: [0.16, 0.17, 0.19, 1.0],
+        metallic: 0.9,
+        roughness: 0.28,
+        anisotropy: 0.6,
+        clearcoat: ClearcoatDesc {
+            enabled: true,
+            weight: 1.0,
+            roughness: 0.04,
+            ior: 1.52,
+        },
+        ..MaterialDesc::default()
+    };
+    scene.replace_node(node);
+
+    let json = scene.to_json().expect("serialised");
+    let back = Scene::from_json(&json).expect("reloaded");
+    let material = &back.nodes[0].material;
+    assert_eq!(material, &scene.nodes[0].material);
+    assert!(material.clearcoat.enabled);
+    assert_eq!(material.clearcoat.weight, 1.0);
+    assert_eq!(material.clearcoat.roughness, 0.04);
+    assert_eq!(material.clearcoat.ior, 1.52);
+    assert_eq!(material.anisotropy, 0.6);
+
+    let shading = material.to_shading();
+    assert_eq!(shading.clearcoat, 1.0);
+    assert_eq!(shading.clearcoat_roughness, 0.04);
+    assert_eq!(shading.clearcoat_ior, 1.52);
+    assert_eq!(shading.anisotropy, 0.6);
+    assert!(!shading.is_default());
+}
+
+#[test]
+fn a_droplet_material_reads_as_dielectric_water() {
+    let material = MaterialDesc {
+        transmission: 1.0,
+        ior: 1.33,
+        roughness: 0.02,
+        ..MaterialDesc::default()
+    };
+
+    let shading = material.to_shading();
+    assert_eq!(shading.transmission, 1.0);
+    assert_eq!(shading.ior, 1.33);
+    assert_eq!(shading.clearcoat, 0.0, "a coat that is off is weight zero");
+    assert!(!shading.is_default());
+}
+
+#[test]
+fn an_old_material_without_the_showcase_fields_gets_neutral_shading() {
+    // The exact shape a scene wrote before clearcoat/transmission existed: the file must
+    // keep loading and the surface must shade as the plain material.
+    let json = r#"{
+        "format": "giochi-scene",
+        "version": 1,
+        "nodes": [{
+            "id": 1,
+            "name": "Old",
+            "material": {"base_color": [0.5, 0.5, 0.5, 1.0], "roughness": 0.4}
+        }]
+    }"#;
+    let scene = Scene::from_json(json).expect("an old scene loads");
+    let shading = scene.nodes[0].material.to_shading();
+    assert!(shading.is_default());
+    assert_eq!(shading.clearcoat, 0.0);
+    assert_eq!(shading.transmission, 0.0);
+    assert_eq!(shading.anisotropy, 0.0);
+    assert_eq!(shading.clearcoat_ior, 1.52, "the coat default stays ready");
+    assert_eq!(shading.ior, 1.33, "the water default stays ready");
+}
+
+#[test]
+fn to_shading_clamps_hand_written_extremes() {
+    let material = MaterialDesc {
+        clearcoat: ClearcoatDesc {
+            enabled: true,
+            weight: 5.0,
+            roughness: 0.0,
+            ior: 0.1,
+        },
+        transmission: -1.0,
+        ior: 0.2,
+        anisotropy: 4.0,
+        ..MaterialDesc::default()
+    };
+    let shading = material.to_shading();
+    assert_eq!(shading.clearcoat, 1.0);
+    assert_eq!(
+        shading.clearcoat_roughness, 0.01,
+        "zero roughness is clamped"
+    );
+    assert_eq!(shading.clearcoat_ior, 1.01);
+    assert_eq!(shading.transmission, 0.0);
+    assert_eq!(shading.ior, 1.01);
+    assert_eq!(shading.anisotropy, 1.0);
+}

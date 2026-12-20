@@ -34,13 +34,41 @@ O menu de criar ganha dois objetos compostos, por detrás de `Edit > Create`:
   trama fio-a-fio, linho salpicado, madeira com anéis/veios/fissuras — 256×256,
   determinísticas, escritas como BMP) em `assets/textures/procedural/` e liga-as aos
   materiais; sem projeto, a mesma cena nasce com cores lisas e a barra de estado diz
-  porquê.
+  porquê. Cada quadrante leva o **clearcoat** do spec (weight 1.0, roughness 0.04,
+  ior 1.52) e o metal ganha **anisotropia** 0.6.
 - **Droplet Sphere.** Uma esfera com 22 gotas tipo vidro espalhadas por uma
   distribuição de Fibonacci (metade junto ao equador, metade no topo), embutidas na
-  superfície e com highlight especular apertado — "molhadas" no Phong-lite do motor
-  (a transmissão real fica para um shader futuro, ADR-074).
+  superfície e com **transmissão** dielétrica (`transmission` 1.0, `ior` 1.33 — água) e
+  reflexão refractada pelo ambiente de estúdio.
 
 Os dois nascem como um grupo com filhos, selecionados, e são **um** passo de undo.
+
+### Adicionado — shader de estúdio (clearcoat, transmissão, anisotropia)
+
+O que estava "para um shader futuro" chegou, dentro do que GLES 2.0 e um Mali permitem:
+
+- `BuiltinShader::Studio` (`shaders/studio.vert`/`studio.frag`) = Phong-lite + um
+  segundo lóbulo especular de **clearcoat** com o seu próprio Fresnel
+  (`((n−1)/(n+1))²`), **transmissão** que refracta um ambiente de estúdio procedural
+  através do corpo (com fallback para a reflexão na reflexão interna total) e
+  **anisotropia** que estica o brilho ao longo da tangente — o metal escovado.
+- O **ambiente de estúdio** é uma função no shader: gradiente vertical com duas
+  *softboxes* (smoothstep), amostrado pelo vector de reflexão. Não precisa de HDRI nem
+  de render target.
+- `Shading` (em `render3d`) é uma struct só de Rust ao lado de `Material`: o
+  `#[repr(C)]` de 96 bytes e a ABI C ficam intactos. `MaterialDesc` no formato de cena
+  ganha `clearcoat { enabled, weight, roughness, ior }`, `transmission`, `ior` e
+  `anisotropy`, todos com `serde(default)` — uma cena antiga carrega com as extensões
+  desligadas.
+- `RenderContext3D::draw_mesh_shaded(mesh, shader, textura_opcional, model, camera,
+  Surface::new(&material, &shading))` desenha com o shader de estúdio (`Surface` agrupa o
+  `Material` e o `Shading` para a chamada ficar dentro do orçamento de argumentos); o
+  inspector do editor edita os quatro campos novos; o preview 3D usa o `Studio` para
+  materiais com extensões e mantém os caminhos Phong/textured para os restantes.
+- Testes: `tests/studio_shading.rs` (4 testes GL: clearcoat+anisotropia, gota
+  transmissiva, textura ligada, handle inválido), `material`/`scene`/`shader` de
+  unidade (Shading, clamp, Fresnel, round-trip, fallback de cena antiga, uniformes do
+  shader).
 
 O shader texturizado (`BuiltinShader::Textured`) passou do flat fixo para o mesmo
 Phong-lite do material (specular, roughness/shininess, metallic, emissive, fog), e
@@ -56,7 +84,13 @@ gerados e dimensionados pelos bounds da cena.
 **e** na coluna de atalho do egui, mostrando `F5`/`Ctrl+D`/`Del` duas vezes. Os rótulos
 ficam só com o nome; a coluna continua a mostrar o atalho.
 
-Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.9.
+### Corrigido — `create_showcase` não inseria os nós na cena
+
+Os builders do showcase devolviam nós com id `0` (reservado); `insert_node` recusava-os e
+o erro era descartado, por isso `Edit > Create > Material Sphere` / `Droplet Sphere` não
+acrescentava nada. Agora o grupo é inserido primeiro por `add_node` (que atribui o id) e
+os filhos são ligados a ele; o teste GL do preview (`play_render`) desenha os dois
+objetos pelo studio shader e dois testes de unidade guardam a inserção e o undo/redo.
 
 ## [0.5.9] — 2026-12-13
 

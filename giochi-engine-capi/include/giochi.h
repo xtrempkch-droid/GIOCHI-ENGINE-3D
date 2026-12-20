@@ -892,6 +892,8 @@ typedef struct GiochiSceneCallbacks {
 
 
 
+
+
 // Creates a horizontal spritesheet animation and returns its handle.
 //
 // `frame_width`/`frame_height` are in texture pixels; `frame_duration` is seconds per

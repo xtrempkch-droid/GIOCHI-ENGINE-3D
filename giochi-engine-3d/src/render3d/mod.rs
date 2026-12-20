@@ -17,7 +17,7 @@ pub use bloom::Bloom;
 pub use fog::Fog;
 pub use instanced::{InstancedRenderer, DEFAULT_INSTANCE_CAPACITY};
 pub use light::DirectionalLight;
-pub use material::Material;
+pub use material::{Material, Shading, Surface};
 pub use renderer::{
     MeshHandle, RenderContext3D, ShaderHandle, TextureHandle, FORCE_NO_CULLING_ENV,
     RENDER_SCALE_ENV,

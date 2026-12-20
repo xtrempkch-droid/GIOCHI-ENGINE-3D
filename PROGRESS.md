@@ -1064,7 +1064,7 @@ contra a versão 0.5.1 do workspace.
 |---|---|---|
 | 41 — Fundação: carro, pista, câmara, HUD | **concluída** (2026-11-18) | 143 testes no crate (114 de unidade + 8 do `main`, 10 de física na pista real, 9 de especificação das pistas, 2 de pixels do HUD); corrida headless de 600 frames com captura verificada; a volta completa é feita **pelo carro físico** num teste; gates completos verdes |
 | 42 — 3 pistas + checkpoints + voltas | **concluída** (2026-11-20) | `track_medium.scene` (figura-8, ≈414 m, 6 checkpoints) e `track_hard.scene` (serpentina com lomba, ≈640 m, 8) geradas em `giochi-racer/scripts/generate-tracks.py`; um piloto *pure-pursuit* conduz o carro físico por uma volta completa nas **três** pistas (`tests/lap_logic.rs`: 19 s / 33 s / 76 s); corte de pista invalida a volta; overlay de resultados medido por pixels; **corrido no R35S** — ver a tabela abaixo |
-| 43 — IA oponente | pendente | — |
+| 43 — IA oponente | **concluída** (2026-11-20) | Três adversários no mesmo `Car` do jogador, grelha de quatro lugares e classificação (P2/4 + distância); linha de corrida em nós `Waypoint` gerada por `scripts/generate-waypoints.py`; `tests/waypoints.rs` (2/2) e `tests/race_field.rs` (3/3); HUD com lugar medido por pixels; corrida de 3 voltas no R35S a 59,8 fps — ver a secção [Fase 43](#fase-43--adversários-grelha-e-classificação) |
 | 44 — Menus + persistência + polimento | pendente | — |
 | 45 — DRS + modos Quality/Performance | pendente | — |
 | 46 — Build ARM64 + GIOCHI-OS + release | pendente | — |

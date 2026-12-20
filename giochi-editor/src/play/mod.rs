@@ -112,6 +112,9 @@ pub fn play(
     let textured_shader = render
         .create_builtin_shader(BuiltinShader::Textured)
         .map_err(|error| error.to_string())?;
+    let studio_shader = render
+        .create_builtin_shader(BuiltinShader::Studio)
+        .map_err(|error| error.to_string())?;
     let mut meshes: Vec<Vec<Piece>> = Vec::with_capacity(plan.meshes.len());
     for spec in &plan.meshes {
         let pieces = match spec {
@@ -257,56 +260,60 @@ pub fn play(
                     Some(material) => material.to_material(),
                     None => instance.material,
                 };
-                let outcome = if let Some(path) = &instance.texture {
-                    // A texture the loader could not read is drawn flat-coloured: the
-                    // alternative — failing the preview — punishes the whole scene for
-                    // one missing image.
+                // A texture the loader could not read is drawn flat-coloured: the
+                // alternative — failing the preview — punishes the whole scene for one
+                // missing image.
+                let texture_handle = instance.texture.as_ref().and_then(|path| {
                     if texture_failures.contains(path) {
-                        None
-                    } else if let Some(handle) = textures.get(path).copied() {
-                        Some(render.draw_mesh_textured(
-                            piece.handle,
-                            textured_shader,
-                            handle,
-                            &instance.transform,
-                            &view,
-                            &material,
-                        ))
-                    } else {
-                        match render.create_texture(path) {
-                            Ok(handle) => {
-                                textures.insert(path.clone(), handle);
-                                Some(render.draw_mesh_textured(
-                                    piece.handle,
-                                    textured_shader,
-                                    handle,
-                                    &instance.transform,
-                                    &view,
-                                    &material,
-                                ))
-                            }
-                            Err(error) => {
-                                texture_failures.insert(path.clone());
-                                log::warn!("could not load texture {}: {error}", path.display());
-                                None
-                            }
+                        return None;
+                    }
+                    if let Some(handle) = textures.get(path).copied() {
+                        return Some(handle);
+                    }
+                    match render.create_texture(path) {
+                        Ok(handle) => {
+                            textures.insert(path.clone(), handle);
+                            Some(handle)
+                        }
+                        Err(error) => {
+                            texture_failures.insert(path.clone());
+                            log::warn!("could not load texture {}: {error}", path.display());
+                            None
                         }
                     }
+                });
+
+                // A material that asks for clearcoat, transmission or anisotropy goes
+                // through the studio shader; the others keep the plain Phong/textured
+                // paths, which are cheaper and already pixel-tested.
+                let result = if !instance.shading.is_default() {
+                    render.draw_mesh_shaded(
+                        piece.handle,
+                        studio_shader,
+                        texture_handle,
+                        &instance.transform,
+                        &view,
+                        giochi_engine_3d::render3d::Surface::new(&material, &instance.shading),
+                    )
+                } else if let Some(handle) = texture_handle {
+                    render.draw_mesh_textured(
+                        piece.handle,
+                        textured_shader,
+                        handle,
+                        &instance.transform,
+                        &view,
+                        &material,
+                    )
                 } else {
-                    None
+                    render.draw_mesh_material(
+                        piece.handle,
+                        shader,
+                        &instance.transform,
+                        &view,
+                        &material,
+                    )
                 };
-                match outcome {
-                    Some(result) => result.map_err(|error| error.to_string())?,
-                    None => render
-                        .draw_mesh_material(
-                            piece.handle,
-                            shader,
-                            &instance.transform,
-                            &view,
-                            &material,
-                        )
-                        .map_err(|error| error.to_string())?,
-                };
+                result.map_err(|error| error.to_string())?;
             }
         }
         render.end_frame(&window);

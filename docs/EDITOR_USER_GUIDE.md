@@ -249,8 +249,8 @@ colapsáveis:
 | Secção | Campos |
 |---|---|
 | **Transform** | posição (X/Y/Z, passo 0.1), rotação em **Euler graus** (o quatérnio é convertido), escala |
-| **Mesh** | tipo (none/cube/sphere/plane/obj) e os parâmetros do tipo; para `obj`, o caminho |
-| **Material** | cor base (RGBA), caminho da textura, `specular`, `shininess` |
+| **Mesh** | tipo (none/cube/sphere/cylinder/cone/quadrant/plane/obj/gltf) e os parâmetros do tipo; para `obj`/`gltf`, o caminho |
+| **Material** | cor base (RGBA), caminho da textura, `specular`, `shininess`, `emissive`, `roughness`, `metallic`; e a secção **surface (studio shader)**: `clearcoat` (peso, rugosidade, IOR), `transmission` + `ior`, `anisotropy` |
 | **Light** | direção (o sentido em que a luz viaja), cor, `ambient`, `specular`, `shininess` |
 | **Camera** | posição, alvo, `up`, `fov`, `near`, `far` |
 
@@ -266,6 +266,10 @@ Notas:
   consome os primeiros, e o `MaterialDesc::to_material` deriva a rugosidade dos segundos com
   `ROUGHNESS_FROM_SHININESS` quando só há `shininess` (ADR-074). Uma cena antiga continua a
   abrir com o mesmo aspeto;
+- `clearcoat`, `transmission`, `ior` e `anisotropy` são as extensões do **studio shader**
+  (ver §3.4.2): com todas a zero o preview desenha pelo caminho Phong, e a partir da
+  primeira ligada passa a usar `BuiltinShader::Studio` — o campo `clearcoat` é um bloco
+  `{ enabled, weight, roughness, ior }` no `.scene`, e os outros três são escalares;
 - o **undo** existe desde a Fase 37 (ADR-069) para tudo o que o inspector edita, incluindo um
   arrasto de slider — que conta como um passo, não como sessenta;
 - com vários objetos selecionados o inspector diz "N objects selected" e edita o
@@ -350,6 +354,34 @@ ficheiro em disco não é ele.
 `Save and quit`, `Discard` (precisa de dois cliques, porque é a única ação destrutiva do
 editor) ou `Cancel`. Numa cena nunca gravada, `Save and quit` abre o diálogo de gravação e sai
 quando o ficheiro estiver escrito.
+
+## 3.4.2 Showcase de materiais e studio shader
+
+`Edit > Create` (e o `+` da hierarquia) tem, depois das primitivas, dois objetos prontos
+para criar uma cena com qualidade de showcase:
+
+| Objeto | O que cria |
+|---|---|
+| **Material Sphere (4 quadrants)** | um grupo com quatro nós `SphereQuadrant` — metal escovado escuro (metallic 0.9, roughness 0.28, anisotropia 0.6), juta (0.75), linho (0.82) e madeira fissurada (0.55) — todos com **clearcoat** (peso 1.0, roughness 0.04, IOR 1.52). Com um projeto aberto, gera também as quatro texturas procedurais 256×256 em `assets/textures/procedural/` e liga-as aos materiais; sem projeto, usa cores lisas e avisa na barra de estado |
+| **Droplet Sphere** | uma esfera base com 22 gotas espalhadas por uma distribuição de Fibonacci (metade no equador, metade no topo), embutidas 0.015 na superfície, com `transmission` 1.0 e `ior` 1.33 (água) |
+
+Os dois são **um** passo de undo (o grupo e os filhos entram juntos) e o objeto criado fica
+selecionado.
+
+No **play preview**, um material com `clearcoat`, `transmission` ou `anisotropy` diferentes
+de zero é desenhado pelo `BuiltinShader::Studio`:
+
+- **clearcoat** — um segundo brilho especular muito mais apertado, com o seu próprio Fresnel
+  (`((n−1)/(n+1))²`; 1.52 dá ~4 %);
+- **transmission** — o ambiente de estúdio é refractado através do corpo (o `ior` diz quanto),
+  com fallback para a reflexão quando há reflexão interna total;
+- **anisotropy** — o brilho estica-se ao longo da tangente: o aspeto de metal escovado;
+- **ambiente de estúdio** — um gradiente vertical com duas *softboxes* (smoothstep) avaliado
+  no shader; não precisa de ficheiro HDRI nem de render target.
+
+O inspector edita os quatro campos em `Material > surface (studio shader)`. Com todos a zero,
+o material continua pelo caminho Phong/textured — o studio shader só entra quando alguma
+extensão está ligada.
 
 ## 3.5 O diálogo de ficheiros
 

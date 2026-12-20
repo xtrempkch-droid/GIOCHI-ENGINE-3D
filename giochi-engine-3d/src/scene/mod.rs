@@ -377,6 +377,51 @@ pub enum MeshSource {
     Gltf(String),
 }
 
+/// The clearcoat layer over a material (the showcase's `clearcoat` block).
+///
+/// A clearcoat is a second, much smoother specular lobe over the surface: it is what
+/// separates a lacquered or varnished material from the same colour without the coat.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClearcoatDesc {
+    /// Whether the coat is on. A disabled coat shades as weight zero.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Coat strength, `0.0..=1.0`, when enabled.
+    #[serde(default = "default_coat_weight")]
+    pub weight: f32,
+    /// Coat roughness, `0.0..=1.0`: smaller is a tighter highlight (0.04 is near-mirror).
+    #[serde(default = "default_coat_roughness")]
+    pub roughness: f32,
+    /// Coat index of refraction (a clear lacquer is about 1.52).
+    #[serde(default = "default_coat_ior")]
+    pub ior: f32,
+}
+
+impl Default for ClearcoatDesc {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            weight: default_coat_weight(),
+            roughness: default_coat_roughness(),
+            ior: default_coat_ior(),
+        }
+    }
+}
+
+fn default_coat_weight() -> f32 {
+    1.0
+}
+fn default_coat_roughness() -> f32 {
+    0.04
+}
+fn default_coat_ior() -> f32 {
+    1.52
+}
+fn default_ior() -> f32 {
+    1.33
+}
+
 /// How a node's surface is shaded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -411,6 +456,19 @@ pub struct MaterialDesc {
     /// what makes chrome read as chrome and not as white plastic.
     #[serde(default)]
     pub metallic: f32,
+    /// The clearcoat layer over the surface. Off by default.
+    #[serde(default)]
+    pub clearcoat: ClearcoatDesc,
+    /// Dielectric transmission, `0.0..=1.0`: how much of the surface reads as glass.
+    /// Zero is opaque.
+    #[serde(default)]
+    pub transmission: f32,
+    /// Index of refraction of the transmissive body (water 1.33, glass 1.52).
+    #[serde(default = "default_ior")]
+    pub ior: f32,
+    /// Directional (anisotropic) highlight strength, `0.0..=1.0` — brushed metal.
+    #[serde(default)]
+    pub anisotropy: f32,
 }
 
 fn default_base_color() -> [f32; 4] {
@@ -430,6 +488,10 @@ impl Default for MaterialDesc {
             emissive: [0.0; 3],
             roughness: default_roughness(),
             metallic: 0.0,
+            clearcoat: ClearcoatDesc::default(),
+            transmission: 0.0,
+            ior: default_ior(),
+            anisotropy: 0.0,
         }
     }
 }
@@ -472,6 +534,28 @@ impl MaterialDesc {
             material.shininess = self.shininess;
         }
         material
+    }
+
+    /// The extended shading features of this surface (clearcoat, transmission,
+    /// anisotropy), for [`RenderContext3D::draw_mesh_shaded`].
+    ///
+    /// Clamped here so a hand-written scene cannot ask the shader for a negative
+    /// weight, an IOR below 1 (which would invert refraction) or a zero roughness that
+    /// divides by zero in the clearcoat exponent.
+    pub fn to_shading(&self) -> crate::render3d::Shading {
+        let coat = &self.clearcoat;
+        crate::render3d::Shading {
+            clearcoat: if coat.enabled {
+                coat.weight.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            clearcoat_roughness: coat.roughness.clamp(0.01, 1.0),
+            clearcoat_ior: coat.ior.clamp(1.01, 3.0),
+            transmission: self.transmission.clamp(0.0, 1.0),
+            ior: self.ior.clamp(1.01, 3.0),
+            anisotropy: self.anisotropy.clamp(0.0, 1.0),
+        }
     }
 }
 

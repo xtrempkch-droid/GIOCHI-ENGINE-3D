@@ -15,7 +15,7 @@ use crate::math3d::{BoundingSphere, Camera3D, Color3D, Frustum, Mat4, Transform3
 use crate::mesh::{Mesh, Vertex};
 use crate::registry::HandleRegistry;
 use crate::render3d::{
-    Bloom, DirectionalLight, Fog, InstancedRenderer, Material, Texture3D, Upscaler,
+    Bloom, DirectionalLight, Fog, InstancedRenderer, Material, Surface, Texture3D, Upscaler,
 };
 use crate::shader::{BuiltinShader, Program};
 
@@ -1747,6 +1747,90 @@ impl RenderContext3D {
             program.set_f32(gl, "u_shininess", material.resolved_shininess());
         }
         program.set_texture(gl, "u_texture", texture.gl_name(), 0);
+
+        mesh.draw(gl, &program);
+
+        #[cfg(feature = "profiling")]
+        self.counters.record_mesh(
+            u64::from(mesh.vertex_count()),
+            u64::from(mesh.vertex_count()) * std::mem::size_of::<Vertex>() as u64,
+        );
+
+        Ok(true)
+    }
+
+    /// Draws `mesh` with the studio shader: Phong-lite plus the features
+    /// [`Shading`](crate::render3d::Shading) carries (clearcoat, dielectric transmission,
+    /// anisotropic highlights).
+    ///
+    /// `shader` must be [`BuiltinShader::Studio`] (or a user program that declares the
+    /// same uniforms). `texture` is optional: when `Some`, the sample is multiplied into
+    /// the material's colour, exactly like [`RenderContext3D::draw_mesh_textured`]; when
+    /// `None`, the shader draws the flat colour and never samples a texture.
+    ///
+    /// Returns `false` when the mesh, the shader or a supplied texture is unknown.
+    pub fn draw_mesh_shaded(
+        &mut self,
+        mesh: MeshHandle,
+        shader: ShaderHandle,
+        texture: Option<TextureHandle>,
+        model: &Transform3D,
+        camera: &Camera3D,
+        surface: Surface<'_>,
+    ) -> Result3D<bool> {
+        let material = surface.material;
+        let shading = surface.shading;
+        let Some(mesh) = self.meshes.get(mesh) else {
+            return Ok(false);
+        };
+        let Some(program) = self.shaders.get(shader) else {
+            return Ok(false);
+        };
+        let texture = match texture {
+            Some(handle) => match self.textures.get(handle) {
+                Some(texture) => Some(texture),
+                None => return Ok(false),
+            },
+            None => None,
+        };
+
+        let frustum = self.culling_frustum(camera)?;
+        if self.is_culled(&mesh, &model.matrix(), frustum.as_ref()) {
+            self.frame_culled_draws = self.frame_culled_draws.saturating_add(1);
+            return Ok(true);
+        }
+
+        self.bind_and_upload(&program, model, camera)?;
+
+        let gl = self.gl.glow();
+        program.set_color(gl, "u_color", material.base_color.clamped());
+        match texture {
+            Some(texture) => {
+                program.set_texture(gl, "u_texture", texture.gl_name(), 0);
+                program.set_f32(gl, "u_has_texture", 1.0);
+            }
+            None => program.set_f32(gl, "u_has_texture", 0.0),
+        }
+        let emissive = material.emissive.clamped();
+        program.set_vec3(
+            gl,
+            "u_emissive",
+            Vec3::new(emissive.r, emissive.g, emissive.b),
+        );
+        program.set_f32(gl, "u_metallic", material.metallic.clamp(0.0, 1.0));
+        if (material.roughness - Material::ROUGHNESS_FROM_SHININESS).abs() > f32::EPSILON {
+            program.set_f32(gl, "u_shininess", material.resolved_shininess());
+        }
+        program.set_f32(gl, "u_clearcoat", shading.clearcoat.clamp(0.0, 1.0));
+        program.set_f32(
+            gl,
+            "u_clearcoat_roughness",
+            shading.clearcoat_roughness.clamp(0.01, 1.0),
+        );
+        program.set_f32(gl, "u_clearcoat_ior", shading.clearcoat_ior.max(1.01));
+        program.set_f32(gl, "u_transmission", shading.transmission.clamp(0.0, 1.0));
+        program.set_f32(gl, "u_ior", shading.ior.max(1.01));
+        program.set_f32(gl, "u_anisotropy", shading.anisotropy.clamp(0.0, 1.0));
 
         mesh.draw(gl, &program);
 

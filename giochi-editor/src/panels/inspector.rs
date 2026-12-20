@@ -588,6 +588,69 @@ pub fn material_editor(ui: &mut egui::Ui, material: &mut MaterialDesc) -> bool {
             "A metal tints its highlight with its own colour and loses the diffuse term.",
         )
         .changed();
+
+    // Showcase extensions (clearcoat, transmission, anisotropy). `MaterialDesc` is a
+    // plain data type shared by the scene format; these sliders are the only way to
+    // reach the studio shader's features from the editor.
+    ui.separator();
+    ui.label(
+        egui::RichText::new("surface (studio shader)")
+            .small()
+            .strong(),
+    );
+    ui.horizontal(|ui| {
+        changed |= ui
+            .checkbox(&mut material.clearcoat.enabled, "clearcoat")
+            .changed();
+        if material.clearcoat.enabled {
+            ui.label("weight");
+            changed |= ui
+                .add(egui::Slider::new(&mut material.clearcoat.weight, 0.0..=1.0).fixed_decimals(2))
+                .changed();
+            ui.label("roughness");
+            changed |= ui
+                .add(
+                    egui::Slider::new(&mut material.clearcoat.roughness, 0.01..=1.0)
+                        .fixed_decimals(2)
+                        .logarithmic(true),
+                )
+                .changed();
+            ui.label("ior");
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut material.clearcoat.ior)
+                        .speed(0.01)
+                        .range(1.01..=3.0),
+                )
+                .changed();
+        }
+    });
+    changed |= ui
+        .add(
+            egui::Slider::new(&mut material.transmission, 0.0..=1.0)
+                .text("transmission")
+                .fixed_decimals(2),
+        )
+        .on_hover_text("Dielectric transmission: how much of the surface reads as glass.")
+        .changed();
+    if material.transmission > 0.0 {
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut material.ior, 1.01..=3.0)
+                    .text("ior")
+                    .fixed_decimals(2),
+            )
+            .on_hover_text("Water is 1.33, glass and lacquer about 1.52.")
+            .changed();
+    }
+    changed |= ui
+        .add(
+            egui::Slider::new(&mut material.anisotropy, 0.0..=1.0)
+                .text("anisotropy")
+                .fixed_decimals(2),
+        )
+        .on_hover_text("Stretches the highlight along the tangent: the brushed-metal look.")
+        .changed();
     changed
 }
 

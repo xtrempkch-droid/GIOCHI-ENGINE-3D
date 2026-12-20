@@ -908,7 +908,7 @@ impl EditorState {
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
-        let nodes = match kind {
+        let showcase = match kind {
             crate::editor::node_edit::ShowcaseKind::MaterialSphere => {
                 crate::editor::node_edit::material_sphere_nodes(scene, textures.as_ref())
             }
@@ -923,13 +923,20 @@ impl EditorState {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
-        // Insert parents first: a child whose parent id is not yet in the scene would
-        // make the tree snapshot drop it to the root.
-        for node in &nodes {
-            let _ = scene.insert_node(node.clone());
+        // The builders ran before the scene assigned ids, so the root is added first to
+        // learn its id and the children are linked to it and added in order. The command
+        // pushed afterwards sees the nodes already present (`AddNodes::apply` is a
+        // fail-soft insert), and its undo/redo take them away and put them back with the
+        // same ids — the same pattern `duplicate_selected` uses.
+        let root = scene.add_node(showcase.root);
+        let mut nodes = Vec::with_capacity(1 + showcase.children.len());
+        nodes.push(root.clone());
+        for mut child in showcase.children {
+            child.parent = Some(root.id);
+            nodes.push(scene.add_node(child));
         }
-        let primary = nodes.first().map(|node| node.id);
-        self.select(primary);
+        let primary = root.id;
+        self.select(Some(primary));
         let label = format!("Add {}", kind.label());
         self.apply_command(Box::new(crate::editor::command::AddNodes::new(
             nodes, label,
@@ -1516,5 +1523,67 @@ mod tests {
     fn the_scene_id_type_is_the_editor_id_type() {
         let id: EntityId = SceneNodeId::new(3);
         assert_eq!(id.raw(), 3);
+    }
+
+    #[test]
+    fn a_showcase_lands_in_the_scene_with_its_children_linked() {
+        // The builders produce nodes with id 0 (unassigned). If those go straight into
+        // `insert_node`, the scene refuses them and the showcase silently does nothing —
+        // the GL preview test caught exactly that. This is the unit guard.
+        for kind in crate::editor::node_edit::ShowcaseKind::ALL {
+            let mut state = EditorState::new();
+            state.new_scene();
+            let before = state.scene.as_ref().expect("scene").nodes.len();
+            state.create_showcase(kind);
+
+            let scene = state.scene.as_ref().expect("scene");
+            let added = scene.nodes.len() - before;
+            assert!(added > 1, "{kind:?} added {added} nodes");
+            assert!(
+                scene.nodes.iter().all(|node| node.id.raw() != 0),
+                "every node has a real id"
+            );
+            let root = state.primary().expect("root selected");
+            let root_node = scene.node(root).expect("root in the scene");
+            let children = scene.children_of(Some(root)).count();
+            assert_eq!(
+                children,
+                added - 1,
+                "every added node except the root is its child"
+            );
+            assert_eq!(root_node.parent, None);
+        }
+    }
+
+    #[test]
+    fn a_showcase_is_one_undo_step_and_redo_restores_it() {
+        let mut state = EditorState::new();
+        state.new_scene();
+        let before = state.scene.as_ref().expect("scene").nodes.len();
+        state.create_showcase(crate::editor::node_edit::ShowcaseKind::DropletSphere);
+        let after = state.scene.as_ref().expect("scene").nodes.len();
+        assert!(after > before);
+        assert_eq!(
+            state.commands.depth(),
+            1,
+            "one entry for the whole showcase"
+        );
+
+        assert!(state.undo());
+        assert_eq!(
+            state.scene.as_ref().expect("scene").nodes.len(),
+            before,
+            "undo takes the whole group away"
+        );
+        assert!(state.redo());
+        assert_eq!(
+            state.scene.as_ref().expect("scene").nodes.len(),
+            after,
+            "redo puts the same group back"
+        );
+        // The ids survive the round trip, so the selection after redo still points at a
+        // node in the scene.
+        let scene = state.scene.as_ref().expect("scene");
+        assert!(scene.node(state.primary().expect("selection")).is_some());
     }
 }

@@ -92,7 +92,10 @@ prefix = ""
 # `GiochiEngine3D` is declared by hand in the header above: it holds a `glow::Context`, a
 # `Window` and a `Platform`, so emitting a struct body would be a lie that changes shape
 # between releases (ADR-039).
-exclude = ["GiochiEngine3D", "InstancingBackend"]
+# `Shading` and `Surface` are Rust-only side types for the studio shader: no `giochi_*`
+# function takes them, and they are not part of the C ABI (the C `draw_mesh_textured`
+# keeps its `tint` argument and builds a default material internally).
+exclude = ["GiochiEngine3D", "InstancingBackend", "Shading", "Surface"]
 
 [export.rename]
 "Vec2" = "GiochiVec2"

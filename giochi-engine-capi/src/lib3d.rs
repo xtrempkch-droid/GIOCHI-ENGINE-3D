@@ -1430,9 +1430,17 @@ pub extern "C" fn giochi_renderer3d_draw_mesh_textured(
         // pointers to caller-provided `#[repr(C)]` values, read and never retained.
         let (model, camera) = unsafe { (&*model, &*camera) };
 
+        // The C ABI has no `Material` parameter: it carries the tint, so the tint becomes
+        // the base colour of a default material. The Rust callable API is where the
+        // roughness/metallic/shading contract lives; this wrapper keeps its documented
+        // signature.
+        let material = giochi_engine_3d::render3d::Material {
+            base_color: tint,
+            ..giochi_engine_3d::render3d::Material::DEFAULT
+        };
         match engine
             .render
-            .draw_mesh_textured(mesh, shader, texture, model, camera, tint)
+            .draw_mesh_textured(mesh, shader, texture, model, camera, &material)
         {
             Ok(false) => {
                 state::set_last_error(&format!(

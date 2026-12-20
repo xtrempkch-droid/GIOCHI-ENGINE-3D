@@ -132,6 +132,94 @@ impl Default for Material {
     }
 }
 
+/// Extra shading the C-shaped [`Material`] cannot carry: clearcoat, dielectric
+/// transmission and anisotropic highlights.
+///
+/// [`Material`] is `#[repr(C)]` and its 96 bytes are pinned by a layout test, so the
+/// showcase features live in this Rust-only side struct. The renderer takes it through
+/// [`RenderContext3D::draw_mesh_shaded`](crate::RenderContext3D::draw_mesh_shaded), and
+/// the scene format spells the same numbers in
+/// [`MaterialDesc`](crate::scene::MaterialDesc).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shading {
+    /// Clearcoat layer weight, `0.0..=1.0`. Zero is no coat.
+    pub clearcoat: f32,
+    /// Clearcoat roughness, `0.0..=1.0`. The showcase coat is `0.04`: almost a mirror.
+    pub clearcoat_roughness: f32,
+    /// Clearcoat index of refraction. The showcase coat is `1.52`.
+    pub clearcoat_ior: f32,
+    /// Dielectric transmission weight, `0.0..=1.0`. Zero is opaque.
+    pub transmission: f32,
+    /// Index of refraction of the transmissive body (water `1.33`, glass `1.52`).
+    pub ior: f32,
+    /// Anisotropic highlight strength, `0.0..=1.0`: stretches the highlight along the
+    /// surface tangent — the brushed-metal look.
+    pub anisotropy: f32,
+}
+
+impl Shading {
+    /// No extension: the surface shades as the plain [`Material`] says.
+    pub const DEFAULT: Self = Self {
+        clearcoat: 0.0,
+        clearcoat_roughness: 0.04,
+        clearcoat_ior: 1.52,
+        transmission: 0.0,
+        ior: 1.33,
+        anisotropy: 0.0,
+    };
+
+    /// The Fresnel reflectance at normal incidence for `ior` (Schlick's `F0`).
+    ///
+    /// The same formula the studio shader computes; kept here so the number a test
+    /// pins and the number the GPU evaluates cannot drift silently.
+    pub fn f0_from_ior(ior: f32) -> f32 {
+        let r = (ior - 1.0) / (ior + 1.0);
+        r * r
+    }
+
+    /// The exponent the clearcoat highlight uses, from its roughness.
+    ///
+    /// Clamped to 256 rather than [`Material::MAX_SHININESS`]: this shader may run as
+    /// `mediump` on a GLES 2.0 fragment stage, where a 1 200 exponent buys nothing a 256
+    /// does not already show.
+    pub fn clearcoat_exponent(&self) -> f32 {
+        let roughness = self.clearcoat_roughness.clamp(0.01, 1.0);
+        (2.0 / (roughness * roughness) - 2.0).clamp(1.0, 256.0)
+    }
+
+    /// Whether every extended feature is off.
+    pub fn is_default(&self) -> bool {
+        self.clearcoat <= 0.0 && self.transmission <= 0.0 && self.anisotropy <= 0.0
+    }
+}
+
+impl Default for Shading {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// The complete surface description for the studio shader: the C-shaped [`Material`]
+/// and the Rust-only [`Shading`] extensions together.
+///
+/// A named pair rather than two more arguments on the draw call: the renderer already
+/// takes mesh, shader, texture, model and camera, and grouping the surface keeps the
+/// call within clippy's argument budget without flattening either type into the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Surface<'a> {
+    /// The base material (colour, emissive, roughness, metallic).
+    pub material: &'a Material,
+    /// The clearcoat, transmission and anisotropy extensions.
+    pub shading: &'a Shading,
+}
+
+impl<'a> Surface<'a> {
+    /// A surface from its two halves.
+    pub const fn new(material: &'a Material, shading: &'a Shading) -> Self {
+        Self { material, shading }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +296,60 @@ mod tests {
         assert_eq!(material.roughness, 0.25);
         assert_eq!(material.metallic, 0.75);
         assert_eq!(material.emissive, Color3D::BLACK);
+    }
+
+    #[test]
+    fn the_default_shading_turns_every_extension_off() {
+        let shading = Shading::DEFAULT;
+        assert!(shading.is_default());
+        assert_eq!(shading, Shading::default());
+
+        let clearcoat = Shading {
+            clearcoat: 1.0,
+            ..Shading::DEFAULT
+        };
+        let transmission = Shading {
+            transmission: 0.5,
+            ..Shading::DEFAULT
+        };
+        let anisotropy = Shading {
+            anisotropy: 0.2,
+            ..Shading::DEFAULT
+        };
+        assert!(!clearcoat.is_default());
+        assert!(!transmission.is_default());
+        assert!(!anisotropy.is_default());
+    }
+
+    #[test]
+    fn the_fresnel_reflectance_follows_the_ior() {
+        // F0 = ((n - 1) / (n + 1))²: no reflection at n = 1, ~4 % for the 1.52 coat,
+        // ~2 % for water.
+        assert!((Shading::f0_from_ior(1.0)).abs() < 1e-6);
+        assert!((Shading::f0_from_ior(1.52) - 0.0426).abs() < 0.002);
+        assert!((Shading::f0_from_ior(1.33) - 0.0201).abs() < 0.002);
+    }
+
+    #[test]
+    fn the_clearcoat_exponent_is_tight_and_clamped() {
+        let mut shading = Shading::DEFAULT;
+        assert_eq!(shading.clearcoat_exponent(), 256.0, "0.04 clamps to 256");
+
+        shading.clearcoat_roughness = 1.0;
+        assert_eq!(shading.clearcoat_exponent(), 1.0);
+        shading.clearcoat_roughness = 0.0;
+        assert_eq!(
+            shading.clearcoat_exponent(),
+            256.0,
+            "zero is clamped before dividing"
+        );
+
+        let mut previous = f32::INFINITY;
+        for step in 0..=10 {
+            shading.clearcoat_roughness = step as f32 / 10.0;
+            let exponent = shading.clearcoat_exponent();
+            assert!(exponent <= previous, "not monotonic at {step}");
+            previous = exponent;
+        }
     }
 }

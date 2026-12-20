@@ -32,16 +32,26 @@ pub enum BuiltinShader {
     /// this shader renders exactly as `Phong`, so a caller can switch shaders without
     /// switching meshes.
     Skinned,
+    /// Phong-lite plus the showcase features: a clearcoat layer, dielectric transmission
+    /// (refracted through a procedural studio environment), anisotropic highlights and a
+    /// studio environment with softboxes.
+    ///
+    /// Drawn through
+    /// [`RenderContext3D::draw_mesh_shaded`](crate::RenderContext3D::draw_mesh_shaded),
+    /// which uploads the extra [`Shading`](crate::render3d::Shading) uniforms and an
+    /// optional texture. With every extension off it shades like [`BuiltinShader::Phong`].
+    Studio,
 }
 
 impl BuiltinShader {
     /// Every built-in, for tests and for `--help` output.
-    pub const ALL: [BuiltinShader; 5] = [
+    pub const ALL: [BuiltinShader; 6] = [
         BuiltinShader::Flat,
         BuiltinShader::Textured,
         BuiltinShader::Phong,
         BuiltinShader::Instanced,
         BuiltinShader::Skinned,
+        BuiltinShader::Studio,
     ];
 
     /// A stable name, used in logs and errors.
@@ -52,6 +62,7 @@ impl BuiltinShader {
             Self::Phong => "phong",
             Self::Instanced => "instanced",
             Self::Skinned => "skinned",
+            Self::Studio => "studio",
         }
     }
 
@@ -63,6 +74,7 @@ impl BuiltinShader {
             Self::Phong => include_str!("../../shaders/phong.vert"),
             Self::Instanced => include_str!("../../shaders/instanced.vert"),
             Self::Skinned => include_str!("../../shaders/skinned.vert"),
+            Self::Studio => include_str!("../../shaders/studio.vert"),
         }
     }
 
@@ -77,6 +89,7 @@ impl BuiltinShader {
             Self::Phong | Self::Instanced | Self::Skinned => {
                 include_str!("../../shaders/phong.frag")
             }
+            Self::Studio => include_str!("../../shaders/studio.frag"),
         }
     }
 
@@ -88,7 +101,7 @@ impl BuiltinShader {
     pub fn reads_lighting(self) -> bool {
         matches!(
             self,
-            Self::Phong | Self::Instanced | Self::Skinned | Self::Textured
+            Self::Phong | Self::Instanced | Self::Skinned | Self::Textured | Self::Studio
         )
     }
 
@@ -244,6 +257,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_studio_shader_declares_every_uniform_the_renderer_uploads() {
+        let fragment = BuiltinShader::Studio.fragment_source();
+        for uniform in [
+            "u_color",
+            "u_texture",
+            "u_has_texture",
+            "u_light_direction",
+            "u_light_color",
+            "u_ambient_strength",
+            "u_specular_strength",
+            "u_shininess",
+            "u_camera_position",
+            "u_emissive",
+            "u_metallic",
+            "u_clearcoat",
+            "u_clearcoat_roughness",
+            "u_clearcoat_ior",
+            "u_transmission",
+            "u_ior",
+            "u_anisotropy",
+        ] {
+            assert!(
+                declares(fragment, uniform),
+                "the studio fragment shader must declare {uniform}"
+            );
+        }
+
+        let vertex = BuiltinShader::Studio.vertex_source();
+        for uniform in ["u_view_proj", "u_model", "u_normal_matrix"] {
+            assert!(
+                declares(vertex, uniform),
+                "the studio vertex shader must declare {uniform}"
+            );
+        }
+        assert!(
+            vertex.contains("a_uv"),
+            "the studio shader samples textures"
+        );
+        assert!(vertex.contains("v_uv"));
+        assert!(fragment.contains("v_uv"));
+    }
+
     /// Whether `source` has a declaration line for `name`.
     ///
     /// Matching a whole line rather than a substring keeps a name mentioned inside a
@@ -321,6 +377,7 @@ mod tests {
     fn only_the_lit_shaders_read_the_lighting_uniforms() {
         assert!(BuiltinShader::Phong.reads_lighting());
         assert!(BuiltinShader::Textured.reads_lighting());
+        assert!(BuiltinShader::Studio.reads_lighting());
         assert!(!BuiltinShader::Flat.reads_lighting());
     }
 }

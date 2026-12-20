@@ -394,6 +394,12 @@ pub struct QuadrantMaterial {
 /// The four materials of a material showcase sphere, matching the target spec:
 /// dark brushed metal, jute weave, light linen and cracked wood.
 pub fn showcase_materials() -> [QuadrantMaterial; 4] {
+    let coat = giochi_engine_3d::scene::ClearcoatDesc {
+        enabled: true,
+        weight: 1.0,
+        roughness: 0.04,
+        ior: 1.52,
+    };
     [
         QuadrantMaterial {
             quadrant: giochi_engine_3d::mesh::SphereQuadrant::TopLeft,
@@ -402,6 +408,10 @@ pub fn showcase_materials() -> [QuadrantMaterial; 4] {
                 specular: 0.65,
                 metallic: 0.9,
                 roughness: 0.28,
+                // Brushed metal: the highlight stretches along the surface tangent, and
+                // the lacquer coat sits on top of it.
+                anisotropy: 0.6,
+                clearcoat: coat.clone(),
                 ..MaterialDesc::default()
             },
             preset: Preset::BrushedMetal,
@@ -413,6 +423,7 @@ pub fn showcase_materials() -> [QuadrantMaterial; 4] {
                 specular: 0.25,
                 metallic: 0.0,
                 roughness: 0.75,
+                clearcoat: coat.clone(),
                 ..MaterialDesc::default()
             },
             preset: Preset::Weave,
@@ -424,6 +435,7 @@ pub fn showcase_materials() -> [QuadrantMaterial; 4] {
                 specular: 0.2,
                 metallic: 0.0,
                 roughness: 0.82,
+                clearcoat: coat.clone(),
                 ..MaterialDesc::default()
             },
             preset: Preset::Linen,
@@ -435,6 +447,7 @@ pub fn showcase_materials() -> [QuadrantMaterial; 4] {
                 specular: 0.3,
                 metallic: 0.0,
                 roughness: 0.55,
+                clearcoat: coat,
                 ..MaterialDesc::default()
             },
             preset: Preset::Wood,
@@ -442,8 +455,19 @@ pub fn showcase_materials() -> [QuadrantMaterial; 4] {
     ]
 }
 
-/// The nodes of a material showcase sphere, group first, then the four quadrants as its
-/// children.
+/// Nodes of a composite showcase object: a root and its children.
+///
+/// The children carry no `parent` yet: the builder runs before the scene assigns ids, so
+/// the caller links them to the inserted root (`EditorState::create_showcase`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShowcaseNodes {
+    /// The group (or base sphere) that owns the rest.
+    pub root: SceneNode,
+    /// The children, to be added under `root`.
+    pub children: Vec<SceneNode>,
+}
+
+/// The nodes of a material showcase sphere: a group and the four quadrant children.
 ///
 /// `textures` maps a preset to the path a scene stores for it (relative to the project
 /// root); `None` draws flat colours, which is what happens without a project to write
@@ -451,16 +475,14 @@ pub fn showcase_materials() -> [QuadrantMaterial; 4] {
 pub fn material_sphere_nodes(
     scene: &Scene,
     textures: Option<&std::collections::HashMap<Preset, String>>,
-) -> Vec<SceneNode> {
+) -> ShowcaseNodes {
     let mut group = SceneNode::new(SceneNodeId::new(0), "Material Sphere");
     group.name = unique_name(scene, &group.name);
-    let group_id = group.id;
 
-    let mut nodes = vec![group];
+    let mut children = Vec::new();
     for quadrant in showcase_materials() {
         let mut node = SceneNode::new(SceneNodeId::new(0), quadrant.preset_name());
         node.name = unique_name(scene, &node.name);
-        node.parent = Some(group_id);
         node.mesh = Some(MeshSource::Primitive(Primitive::SphereQuadrant {
             radius: 1.0,
             rings: 32,
@@ -471,9 +493,12 @@ pub fn material_sphere_nodes(
         if let Some(texture) = textures.and_then(|map| map.get(&quadrant.preset)) {
             node.material.texture = Some(texture.clone());
         }
-        nodes.push(node);
+        children.push(node);
     }
-    nodes
+    ShowcaseNodes {
+        root: group,
+        children,
+    }
 }
 
 impl QuadrantMaterial {
@@ -529,9 +554,9 @@ pub fn droplet_placements(count: usize) -> Vec<([f32; 3], f32)> {
     placements
 }
 
-/// The nodes of a droplet sphere: the base sphere first, then the droplets as its
+/// The nodes of a droplet sphere: the base sphere as root and the droplets as its
 /// children, each embedded in the surface with a glass-like material.
-pub fn droplet_sphere_nodes(scene: &Scene, count: usize) -> Vec<SceneNode> {
+pub fn droplet_sphere_nodes(scene: &Scene, count: usize) -> ShowcaseNodes {
     let mut base = SceneNode::new(SceneNodeId::new(0), "Droplet Sphere");
     base.name = unique_name(scene, &base.name);
     base.mesh = Some(MeshSource::Primitive(Primitive::Sphere {
@@ -545,24 +570,25 @@ pub fn droplet_sphere_nodes(scene: &Scene, count: usize) -> Vec<SceneNode> {
         roughness: 0.4,
         ..MaterialDesc::default()
     };
-    let base_id = base.id;
 
-    let mut nodes = vec![base];
+    let mut children = Vec::new();
     for (index, (direction, radius)) in droplet_placements(count).into_iter().enumerate() {
         let mut droplet = SceneNode::new(SceneNodeId::new(0), format!("Droplet {index}"));
-        droplet.parent = Some(base_id);
         droplet.mesh = Some(MeshSource::Primitive(Primitive::Sphere {
             radius,
             rings: 12,
             segments: 16,
         }));
-        // Dielectric glass, approximated in Phong-lite: a mirror-tight highlight and a
-        // faint blue body. Real transmission needs a shader pass the engine does not
-        // have yet (ADR-074), so the droplet reads as wet rather than as transparent.
+        // Dielectric water: the studio shader refracts the procedural studio
+        // environment through the droplet (`transmission` 1.0, water `ior` 1.33), and
+        // the mirror-tight roughness keeps the highlight small. Without the studio
+        // shader it still reads as wet glass through the highlight alone.
         droplet.material = MaterialDesc {
-            base_color: [0.72, 0.82, 0.94, 1.0],
+            base_color: [0.78, 0.86, 0.95, 1.0],
             specular: 1.0,
-            roughness: 0.05,
+            roughness: 0.04,
+            transmission: 1.0,
+            ior: 1.33,
             ..MaterialDesc::default()
         };
         // The centre sits just below the surface, so the droplet is embedded.
@@ -572,9 +598,12 @@ pub fn droplet_sphere_nodes(scene: &Scene, count: usize) -> Vec<SceneNode> {
             direction[1] * centre,
             direction[2] * centre,
         ];
-        nodes.push(droplet);
+        children.push(droplet);
     }
-    nodes
+    ShowcaseNodes {
+        root: base,
+        children,
+    }
 }
 
 /// Writes the showcase's procedural textures into `assets/textures/procedural/` and
@@ -837,12 +866,15 @@ mod tests {
     fn a_material_sphere_is_a_group_of_four_quadrants() {
         let scene = Scene::new("showcase");
         let nodes = material_sphere_nodes(&scene, None);
-        assert_eq!(nodes.len(), 5, "the group and its four quadrants");
+        assert_eq!(nodes.children.len(), 4, "four quadrants under one group");
 
-        let group = &nodes[0];
+        let group = &nodes.root;
         assert_eq!(group.kind(), "group");
-        for quadrant in &nodes[1..] {
-            assert_eq!(quadrant.parent, Some(group.id));
+        for quadrant in &nodes.children {
+            assert_eq!(
+                quadrant.parent, None,
+                "the caller links the children once the scene has assigned ids"
+            );
             let Some(MeshSource::Primitive(Primitive::SphereQuadrant {
                 radius,
                 rings,
@@ -860,9 +892,30 @@ mod tests {
         }
 
         // The four quadrants are distinct and the metals differ from the fabrics.
-        let metallic = nodes[1].material.metallic;
+        let metallic = nodes.children[0].material.metallic;
         assert!(metallic > 0.8, "the metal is metal");
-        assert_eq!(nodes[2].material.metallic, 0.0, "the weave is not");
+        assert_eq!(nodes.children[1].material.metallic, 0.0, "the weave is not");
+
+        // The showcase coat: enabled on every quadrant with the spec's 1.52 IOR and
+        // 0.04 roughness, and anisotropy on the brushed metal only.
+        for quadrant in &nodes.children {
+            assert!(
+                quadrant.material.clearcoat.enabled,
+                "{} lost its clearcoat",
+                quadrant.name
+            );
+            assert_eq!(quadrant.material.clearcoat.weight, 1.0);
+            assert_eq!(quadrant.material.clearcoat.roughness, 0.04);
+            assert_eq!(quadrant.material.clearcoat.ior, 1.52);
+        }
+        assert_eq!(
+            nodes.children[0].material.anisotropy, 0.6,
+            "the metal is brushed"
+        );
+        assert_eq!(nodes.children[1].material.anisotropy, 0.0);
+        assert!(nodes.children[0].material.to_shading().clearcoat > 0.0);
+        assert!(nodes.children[0].material.to_shading().anisotropy > 0.0);
+        assert_eq!(nodes.children[0].material.to_shading().clearcoat_ior, 1.52);
     }
 
     #[test]
@@ -888,8 +941,9 @@ mod tests {
         ]
         .into();
         let nodes = material_sphere_nodes(&scene, Some(&textures));
-        scene.add_node(nodes[0].clone());
-        let paths: Vec<&str> = nodes[1..]
+        let _ = scene.add_node(nodes.root.clone());
+        let paths: Vec<&str> = nodes
+            .children
             .iter()
             .map(|node| node.material.texture.as_deref().expect("texture"))
             .collect();
@@ -936,10 +990,10 @@ mod tests {
     fn a_droplet_sphere_is_a_base_with_embedded_droplets() {
         let scene = Scene::new("droplets");
         let nodes = droplet_sphere_nodes(&scene, 6);
-        assert_eq!(nodes.len(), 7);
-        assert_eq!(nodes[0].name, "Droplet Sphere");
-        for droplet in &nodes[1..] {
-            assert_eq!(droplet.parent, Some(nodes[0].id));
+        assert_eq!(nodes.children.len(), 6);
+        assert_eq!(nodes.root.name, "Droplet Sphere");
+        for droplet in &nodes.children {
+            assert_eq!(droplet.parent, None, "linked by create_showcase");
             let position = droplet.transform.position;
             let distance =
                 (position[0] * position[0] + position[1] * position[1] + position[2] * position[2])
@@ -953,6 +1007,12 @@ mod tests {
                 distance > DROPLET_BASE_RADIUS * 0.9,
                 "droplet centre at {distance} is buried"
             );
+            // Dielectric water, not opaque paint: the studio shader refracts the studio
+            // environment through it.
+            assert_eq!(droplet.material.transmission, 1.0);
+            assert_eq!(droplet.material.ior, 1.33);
+            assert!(droplet.material.to_shading().transmission > 0.0);
+            assert_eq!(droplet.material.to_shading().ior, 1.33);
         }
     }
 }
