@@ -59,7 +59,7 @@ impl EditorTheme {
         }
     }
 
-    /// The name a preferences file will use (phase 40).
+    /// The theme's stable name.
     pub const fn name(&self) -> &'static str {
         "editor-dark"
     }

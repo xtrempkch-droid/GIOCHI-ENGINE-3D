@@ -134,6 +134,12 @@ pub struct FileDialog {
     pub entries: Vec<Entry>,
     /// Why the last refresh failed, if it did.
     pub error: Option<String>,
+    /// A save target that exists and waits for the second "Overwrite" press.
+    ///
+    /// Saving over an existing scene is the only destructive action a file dialog can
+    /// take, so — like the quit prompt's discard button — it has to be confirmed twice.
+    /// The field holds the exact path, so typing a different name disarms it by itself.
+    confirm_overwrite: Option<PathBuf>,
 }
 
 impl FileDialog {
@@ -173,6 +179,7 @@ impl FileDialog {
             filename: filename.into(),
             entries: Vec::new(),
             error: None,
+            confirm_overwrite: None,
         };
         dialog.refresh();
         dialog
@@ -245,6 +252,32 @@ impl FileDialog {
         Some(self.directory.join(name))
     }
 
+    /// What the confirm button does in save mode.
+    ///
+    /// A free target saves immediately; a target that exists arms the overwrite
+    /// confirmation first, and only a second press replaces the file. Typing a
+    /// different name (or browsing elsewhere) changes the target and disarms the
+    /// confirmation by itself.
+    pub fn confirm_save(&mut self) -> DialogOutcome {
+        let Some(path) = self.selected_path() else {
+            self.error = Some("type a file name".to_owned());
+            return DialogOutcome::Pending;
+        };
+        if self.confirm_overwrite.as_deref() == Some(path.as_path()) {
+            self.confirm_overwrite = None;
+            return DialogOutcome::Save(path);
+        }
+        if path.exists() {
+            self.confirm_overwrite = Some(path.clone());
+            self.error = Some(format!(
+                "{} exists — press Overwrite again to replace it",
+                path.display()
+            ));
+            return DialogOutcome::Pending;
+        }
+        DialogOutcome::Save(path)
+    }
+
     /// Enters `entry`: a directory is listed (or chosen, for a project), a file is picked.
     pub fn activate(&mut self, entry: &Entry) -> DialogOutcome {
         if entry.is_dir {
@@ -263,8 +296,9 @@ impl FileDialog {
         } else {
             self.filename = entry.label.clone();
             if self.kind.needs_filename() {
-                self.selected_path()
-                    .map_or(DialogOutcome::Pending, DialogOutcome::Save)
+                // Filling the name is the action; the confirm button saves. Saving the
+                // moment a row is clicked is how a misclick overwrites an existing scene.
+                DialogOutcome::Pending
             } else {
                 DialogOutcome::Open(entry.path.clone())
             }
@@ -345,15 +379,21 @@ impl FileDialog {
                     } else if self.kind == DialogKind::OpenProject {
                         ui.label("choose the folder that contains project.toml");
                     }
-                    if ui.button(confirm).clicked() {
+                    // A save target that exists renames the button to "Overwrite": the
+                    // first press armed the confirmation, this one replaces the file.
+                    let confirm_label = if self.kind == DialogKind::SaveScene
+                        && self
+                            .confirm_overwrite
+                            .as_deref()
+                            .is_some_and(|armed| Some(armed) == self.selected_path().as_deref())
+                    {
+                        "Overwrite".to_owned()
+                    } else {
+                        confirm.to_owned()
+                    };
+                    if ui.button(confirm_label).clicked() {
                         outcome = match self.kind {
-                            DialogKind::SaveScene => match self.selected_path() {
-                                Some(path) => DialogOutcome::Save(path),
-                                None => {
-                                    self.error = Some("type a file name".to_owned());
-                                    DialogOutcome::Pending
-                                }
-                            },
+                            DialogKind::SaveScene => self.confirm_save(),
                             DialogKind::OpenScene | DialogKind::ImportAsset => {
                                 match self.selected_path() {
                                     Some(path) if path.exists() => DialogOutcome::Open(path),
@@ -542,5 +582,89 @@ mod tests {
         let dialog = FileDialog::open(&missing);
         assert!(dialog.error.is_some());
         assert!(dialog.entries.iter().any(|e| e.label == ".."));
+    }
+
+    #[test]
+    fn a_click_on_a_file_in_save_mode_fills_the_name_without_saving() {
+        // Saving the instant a row is clicked is how a misclick overwrites a scene the
+        // user wanted to keep; the click fills the name and the Save button saves.
+        let directory = folder("save-fill");
+        std::fs::write(directory.join("level.scene"), "{}").expect("write");
+
+        let mut dialog = FileDialog::save(&directory, "fresh");
+        let entry = dialog
+            .entries
+            .iter()
+            .find(|e| e.label == "level.scene")
+            .expect("entry")
+            .clone();
+        assert_eq!(dialog.activate(&entry), DialogOutcome::Pending);
+        assert_eq!(dialog.filename, "level.scene");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn saving_over_an_existing_file_arms_overwrite_then_saves() {
+        let directory = folder("overwrite");
+        let target = directory.join("level.scene");
+        std::fs::write(&target, "{}").expect("write");
+
+        let mut dialog = FileDialog::save(&directory, "level.scene");
+        assert_eq!(dialog.confirm_save(), DialogOutcome::Pending);
+        assert!(dialog
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("Overwrite")));
+        assert_eq!(
+            dialog.confirm_save(),
+            DialogOutcome::Save(directory.join("level.scene"))
+        );
+
+        // A third save of the same name goes through the two presses again.
+        assert_eq!(dialog.confirm_save(), DialogOutcome::Pending);
+        assert_eq!(
+            dialog.confirm_save(),
+            DialogOutcome::Save(directory.join("level.scene"))
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_free_target_saves_on_the_first_press() {
+        let directory = folder("free-target");
+        let mut dialog = FileDialog::save(&directory, "brand new");
+        assert_eq!(
+            dialog.confirm_save(),
+            DialogOutcome::Save(directory.join("brand new.scene"))
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn changing_the_name_disarms_the_overwrite_confirmation() {
+        let directory = folder("disarm");
+        std::fs::write(directory.join("taken.scene"), "{}").expect("write");
+
+        let mut dialog = FileDialog::save(&directory, "taken.scene");
+        assert_eq!(dialog.confirm_save(), DialogOutcome::Pending);
+
+        dialog.filename = "other".to_owned();
+        assert_eq!(
+            dialog.confirm_save(),
+            DialogOutcome::Save(directory.join("other.scene")),
+            "a different target needs no overwrite arm"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn an_empty_name_still_has_no_save() {
+        let directory = folder("empty-save");
+        let mut dialog = FileDialog::save(&directory, "");
+        // The constructor appends the extension; the name field itself must be emptied.
+        dialog.filename = String::new();
+        assert_eq!(dialog.confirm_save(), DialogOutcome::Pending);
+        assert!(dialog.error.is_some());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

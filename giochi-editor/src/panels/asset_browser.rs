@@ -76,10 +76,9 @@ impl AssetDrag {
 
 /// The browser's own state: filter, listing and the last preview.
 ///
-/// `Clone` because [`crate::editor::EditorState`] is cloned (phase 39's play-in-editor
-/// will copy the editing state), and `TextureHandle` is `Clone`. Not `PartialEq`: two
-/// browsers holding the same paths but different GPU handles are not "equal" in any sense
-/// a caller could act on.
+/// `Clone` because `TextureHandle` is `Clone` and the panel works on a snapshot of the
+/// entries each frame. Not `PartialEq`: two browsers holding the same paths but different
+/// GPU handles are not "equal" in any sense a caller could act on.
 #[derive(Clone, Default)]
 pub struct AssetBrowserState {
     /// The active filter bucket.
@@ -245,12 +244,12 @@ pub fn draw(ui: &mut egui::Ui, state: &mut EditorState, theme: &EditorTheme) -> 
             }
         });
 
-    preview(ui, state, &project, theme);
+    preview(ui, state, theme);
     drag
 }
 
 /// Draws the preview of the selected asset.
-fn preview(ui: &mut egui::Ui, state: &mut EditorState, project: &Project, theme: &EditorTheme) {
+fn preview(ui: &mut egui::Ui, state: &mut EditorState, theme: &EditorTheme) {
     let Some(path) = state.assets.selected.clone() else {
         return;
     };
@@ -275,24 +274,22 @@ fn preview(ui: &mut egui::Ui, state: &mut EditorState, project: &Project, theme:
     });
 
     match entry.kind {
-        AssetKind::Texture => {
-            match texture_preview(ui.ctx(), &mut state.assets, &entry.path, theme) {
-                Some(texture) => {
-                    let size = texture.size_vec2();
-                    let scale = (120.0 / size.x.max(1.0))
-                        .min(120.0 / size.y.max(1.0))
-                        .min(1.0);
-                    ui.add(egui::Image::new(&texture).fit_to_exact_size(size * scale));
-                }
-                None => {
-                    ui.label(
-                        egui::RichText::new("could not decode this image")
-                            .small()
-                            .color(theme.muted),
-                    );
-                }
+        AssetKind::Texture => match texture_preview(ui.ctx(), &mut state.assets, &entry.path) {
+            Some(texture) => {
+                let size = texture.size_vec2();
+                let scale = (120.0 / size.x.max(1.0))
+                    .min(120.0 / size.y.max(1.0))
+                    .min(1.0);
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(size * scale));
             }
-        }
+            None => {
+                ui.label(
+                    egui::RichText::new("could not decode this image")
+                        .small()
+                        .color(theme.muted),
+                );
+            }
+        },
         AssetKind::Model => draw_wire_cube(ui, theme),
         AssetKind::Scene => match giochi_engine_3d::scene::Scene::load_from_path(&entry.path) {
             Ok(scene) => {
@@ -323,8 +320,6 @@ fn preview(ui: &mut egui::Ui, state: &mut EditorState, project: &Project, theme:
         }
         AssetKind::All | AssetKind::Other => {}
     }
-
-    let _ = project;
 }
 
 /// The "wire cube" the plan asks for as a mesh preview: three faces of a cube in lines.
@@ -360,7 +355,6 @@ fn texture_preview(
     ctx: &egui::Context,
     browser: &mut AssetBrowserState,
     path: &Path,
-    theme: &EditorTheme,
 ) -> Option<TextureHandle> {
     let modified = std::fs::metadata(path)
         .and_then(|meta| meta.modified())
@@ -378,7 +372,6 @@ fn texture_preview(
         image,
         egui::TextureOptions::LINEAR,
     );
-    let _ = theme;
     browser
         .previews
         .insert(path.to_path_buf(), (modified, texture.clone()));

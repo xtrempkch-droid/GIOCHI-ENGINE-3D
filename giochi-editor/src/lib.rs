@@ -556,12 +556,17 @@ fn init_image_support() {
     }
 }
 
-/// Applies the editor's keyboard shortcuts, unless egui wants the keyboard.
+/// Applies the editor's keyboard shortcuts, unless egui wants the keyboard or the quit
+/// prompt is up.
+///
+/// The quit prompt is a modal: while it is on screen, no editing shortcut may fire —
+/// deleting a node or arming a tool under the "save before quitting?" question is exactly
+/// the kind of surprise the prompt exists to prevent.
 ///
 /// `Ctrl+Shift+S` is checked before `Ctrl+S`: egui's `consume_key` ignores extra
 /// modifiers, so the other order would make "Save As" also save.
 fn handle_shortcuts(ctx: &egui::Context, state: &mut editor::EditorState, wants_keyboard: bool) {
-    if wants_keyboard {
+    if wants_keyboard || state.quit_prompt.is_some() {
         return;
     }
     let modifiers = egui::Modifiers::COMMAND;
@@ -892,6 +897,30 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         });
         let _ = ctx.run(raw, |ctx| handle_shortcuts(ctx, &mut state, true));
+        assert_eq!(state.mode, editor::EditorMode::Select);
+    }
+
+    #[test]
+    fn no_shortcut_fires_while_the_quit_prompt_is_up() {
+        // The "save before quitting?" modal owns the editor until it is answered: a
+        // Delete or a tool key under it would edit the scene the user is being asked
+        // about.
+        let mut state = state_with_default_scene();
+        state.mark_dirty();
+        state.request_quit();
+        assert!(state.quit_prompt.is_some());
+
+        press_key(&mut state, egui::Key::Delete);
+        press_key(&mut state, egui::Key::W);
+        assert!(
+            state
+                .scene
+                .as_ref()
+                .expect("scene")
+                .node(editor::EntityId(2))
+                .is_some(),
+            "the light survived: no editing while the prompt is up"
+        );
         assert_eq!(state.mode, editor::EditorMode::Select);
     }
 

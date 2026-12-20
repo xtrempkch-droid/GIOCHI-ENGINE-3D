@@ -201,18 +201,12 @@ pub fn draw(
         });
 
     if let Some(id) = action.focus {
-        if let Some((min, max)) =
-            state
-                .scene
-                .as_ref()
-                .and_then(|scene| scene.node(id))
-                .map(|node| {
-                    crate::editor::viewport::node_world_bounds(
-                        state.scene.as_ref().expect("scene"),
-                        node,
-                    )
-                })
-        {
+        let framed = state.scene.as_ref().and_then(|scene| {
+            scene
+                .node(id)
+                .map(|node| crate::editor::viewport::node_world_bounds(scene, node))
+        });
+        if let Some((min, max)) = framed {
             state.viewport_camera.frame_aabb(min, max);
             state.select(Some(id));
             state.status =

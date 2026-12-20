@@ -798,6 +798,7 @@ impl EditorState {
             })
             .collect();
         if roots.is_empty() {
+            self.report(Status::warning("Nothing to duplicate"));
             return;
         }
         let mut copies = Vec::new();

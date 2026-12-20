@@ -75,7 +75,7 @@ pub fn draw(
                     hint(
                         ui,
                         "No scene open. File > New Scene (Ctrl+N).",
-                        "Phase 32 — Hierarchy + selection",
+                        "Create, rename and parent nodes here once a scene is open.",
                         theme,
                     );
                 }
@@ -248,41 +248,43 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
                     ui.close();
                 }
                 ui.separator();
-                // Recent entries: scenes and projects in one list, because the user thinks
-                // "the thing I was working on", not "a file of type scene".
-                let recent = state.settings.recent.clone();
-                if ui
-                    .add_enabled(!recent.is_empty(), egui::Button::new("Open Recent"))
-                    .clicked()
-                {
-                    ui.close();
-                }
-                for entry in &recent {
-                    let label = format!("{} ({})", entry.label(), kind_name(entry.kind));
-                    if ui
-                        .button(label)
-                        .on_hover_text(entry.path.display().to_string())
-                        .clicked()
-                    {
-                        match entry.kind {
-                            crate::settings::RecentKind::Scene => {
-                                if let Err(error) = state.open_scene(&entry.path) {
-                                    state.report(Status::error(error));
-                                }
-                            }
-                            crate::settings::RecentKind::Project => {
-                                if let Err(error) = state.open_project(&entry.path) {
-                                    state.report(Status::error(error));
-                                }
-                            }
-                        }
-                        ui.close();
+                // Recent entries: scenes and projects in one submenu, because the user
+                // thinks "the thing I was working on", not "a file of type scene". A
+                // recent *scene* replaces the open scene, so it is behind the same
+                // unsaved-changes guard as File > Open Scene.
+                ui.menu_button("Open Recent", |ui| {
+                    let recent = state.settings.recent.clone();
+                    if recent.is_empty() {
+                        ui.add_enabled(false, egui::Button::new("(nothing recent)"));
                     }
-                }
-                if !recent.is_empty() && ui.button("Clear Recent").clicked() {
-                    state.clear_recent();
-                    ui.close();
-                }
+                    for entry in &recent {
+                        let label = format!("{} ({})", entry.label(), kind_name(entry.kind));
+                        if ui
+                            .button(label)
+                            .on_hover_text(entry.path.display().to_string())
+                            .clicked()
+                        {
+                            match entry.kind {
+                                crate::settings::RecentKind::Scene => {
+                                    open_recent_scene(state, &entry.path);
+                                }
+                                crate::settings::RecentKind::Project => {
+                                    if let Err(error) = state.open_project(&entry.path) {
+                                        state.report(Status::error(error));
+                                    }
+                                }
+                            }
+                            ui.close();
+                        }
+                    }
+                    if !recent.is_empty() {
+                        ui.separator();
+                        if ui.button("Clear Recent").clicked() {
+                            state.clear_recent();
+                            ui.close();
+                        }
+                    }
+                });
                 ui.separator();
                 let autosave = state.find_autosave();
                 if ui
@@ -448,6 +450,23 @@ fn confirm_replace(state: &mut EditorState) -> bool {
     }
 }
 
+/// Opens a recent scene entry, refusing to discard unsaved work.
+///
+/// The same guard as `File > Open Scene`: a recent entry is one click away instead of a
+/// dialog, which is more reason to check, not less.
+fn open_recent_scene(state: &mut EditorState, path: &std::path::Path) -> bool {
+    if !confirm_replace(state) {
+        return false;
+    }
+    match state.open_scene(path) {
+        Ok(()) => true,
+        Err(error) => {
+            state.report(Status::error(error));
+            false
+        }
+    }
+}
+
 fn file_dialog(ctx: &egui::Context, state: &mut EditorState) {
     let Some(mut dialog) = state.dialog.take() else {
         return;
@@ -464,6 +483,9 @@ fn file_dialog(ctx: &egui::Context, state: &mut EditorState) {
                 state.open_project(&path)
             } else if is_import {
                 state.import_asset(&path).map(|_| ())
+            } else if !confirm_replace(state) {
+                // The dialog is not modal; the scene can gain edits while it is open.
+                Ok(())
             } else {
                 state.open_scene(&path)
             };
@@ -680,9 +702,6 @@ fn panel_header(ui: &mut egui::Ui, title: &str, theme: &EditorTheme) {
                 .size(12.0)
                 .color(theme.foreground),
         );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new("empty").small().color(theme.muted));
-        });
     });
     ui.separator();
 }
@@ -795,6 +814,33 @@ mod tests {
 
         state.mark_saved();
         assert!(confirm_replace(&mut state));
+    }
+
+    #[test]
+    fn a_recent_scene_respects_the_unsaved_changes_guard() {
+        // A recent entry is one click away instead of a dialog, which is more reason to
+        // check for unsaved work, not less.
+        let path = std::env::temp_dir().join(format!("giochi-recent-{}.scene", std::process::id()));
+        let mut writer = EditorState::new();
+        writer.new_scene();
+        writer.save_scene_as(&path).expect("saved");
+
+        let mut dirty = EditorState::new();
+        dirty.new_scene();
+        dirty.mark_dirty();
+        assert!(!open_recent_scene(&mut dirty, &path));
+        assert!(dirty.dirty, "nothing was discarded");
+        assert_eq!(dirty.scene_path, None, "the dirty scene stayed open");
+        assert_eq!(dirty.scene.as_ref().map(|scene| scene.nodes.len()), Some(3));
+        assert_eq!(dirty.status.kind, StatusKind::Warning);
+
+        let mut clean = EditorState::new();
+        clean.new_scene();
+        assert!(open_recent_scene(&mut clean, &path), "a clean scene opens");
+        assert_eq!(clean.scene_path.as_deref(), Some(path.as_path()));
+        assert!(!clean.dirty);
+
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

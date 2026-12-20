@@ -161,7 +161,7 @@ pub fn transform_editor(ui: &mut egui::Ui, transform: &mut NodeTransform) -> boo
     let mut changed = false;
 
     ui.label("position");
-    changed |= vec3_editor(ui, &mut transform.position, 0.1, "pos");
+    changed |= vec3_editor(ui, &mut transform.position, 0.1);
 
     ui.label("rotation (Euler, degrees)");
     let mut euler = quat_to_euler_degrees(transform.rotation);
@@ -185,7 +185,7 @@ pub fn transform_editor(ui: &mut egui::Ui, transform: &mut NodeTransform) -> boo
     }
 
     ui.label("scale");
-    changed |= vec3_editor(ui, &mut transform.scale, 0.1, "scale");
+    changed |= vec3_editor(ui, &mut transform.scale, 0.1);
     if transform.scale.contains(&0.0) {
         ui.label(
             egui::RichText::new("a zero scale makes the object invisible")
@@ -197,7 +197,7 @@ pub fn transform_editor(ui: &mut egui::Ui, transform: &mut NodeTransform) -> boo
     changed
 }
 
-fn vec3_editor(ui: &mut egui::Ui, values: &mut [f32; 3], speed: f64, id: &str) -> bool {
+fn vec3_editor(ui: &mut egui::Ui, values: &mut [f32; 3], speed: f64) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         for (axis, label) in ["X", "Y", "Z"].iter().enumerate() {
@@ -210,7 +210,6 @@ fn vec3_editor(ui: &mut egui::Ui, values: &mut [f32; 3], speed: f64, id: &str) -
                 )
                 .changed();
         }
-        let _ = (id, &mut changed);
     });
     changed
 }
@@ -461,7 +460,7 @@ pub fn material_editor(ui: &mut egui::Ui, material: &mut MaterialDesc) -> bool {
 pub fn light_editor(ui: &mut egui::Ui, light: &mut LightDesc) -> bool {
     let mut changed = false;
     ui.label("direction (the way the light travels)");
-    changed |= read_only_vec3(ui, &mut light.direction, 0.05);
+    changed |= vec3_editor(ui, &mut light.direction, 0.05);
     ui.horizontal(|ui| {
         ui.label("colour");
         changed |= ui
@@ -484,21 +483,17 @@ pub fn light_editor(ui: &mut egui::Ui, light: &mut LightDesc) -> bool {
     changed
 }
 
-fn read_only_vec3(ui: &mut egui::Ui, values: &mut [f32; 3], speed: f64) -> bool {
-    vec3_editor(ui, values, speed, "vec3")
-}
-
 // ---- Camera ------------------------------------------------------------------
 
 /// The scene camera a game plays through. Never the viewport's (`OrbitCamera`).
 pub fn camera_editor(ui: &mut egui::Ui, camera: &mut CameraDesc) -> bool {
     let mut changed = false;
     ui.label("position");
-    changed |= read_only_vec3(ui, &mut camera.position, 0.1);
+    changed |= vec3_editor(ui, &mut camera.position, 0.1);
     ui.label("target");
-    changed |= read_only_vec3(ui, &mut camera.target, 0.1);
+    changed |= vec3_editor(ui, &mut camera.target, 0.1);
     ui.label("up");
-    changed |= read_only_vec3(ui, &mut camera.up, 0.1);
+    changed |= vec3_editor(ui, &mut camera.up, 0.1);
 
     let mut fov_degrees = camera.fov_y.to_degrees();
     if ui

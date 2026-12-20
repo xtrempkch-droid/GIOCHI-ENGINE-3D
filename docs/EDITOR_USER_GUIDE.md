@@ -328,10 +328,12 @@ para a primeira cópia nunca é sobrescrita.
 
 ## 3.4.1 Recentes, autosave e saída (Fase 38)
 
-**Recentes.** `File > Open Recent` lista as últimas dez cenas e projetos, com o caminho
-completo na dica. A lista vive em `$XDG_CONFIG_HOME/giochi-editor/settings.toml` (ou
+**Recentes.** `File > Open Recent` abre um submenu com as últimas dez cenas e projetos, com o
+caminho completo na dica. A lista vive em `$XDG_CONFIG_HOME/giochi-editor/settings.toml` (ou
 `~/.config/giochi-editor/`), por isso sobrevive a reinícios; `--config DIR` muda a pasta (útil
-numa instalação portátil). `File > Clear Recent` limpa a lista no ficheiro também.
+numa instalação portátil). `Clear Recent` no submenu limpa a lista no ficheiro também. Abrir
+uma cena recente com alterações por gravar é recusado como qualquer outra substituição de
+cena: grave primeiro.
 
 **Autosave.** De minuto a minuto (configurável em `autosave_seconds`; `0` desliga), e **só com
 alterações por gravar**, o editor escreve `<cena>.scene.autosave` **ao lado** da cena. Nunca
@@ -355,6 +357,12 @@ há `xdg-desktop-portal` nem D-Bus de sessão, e um diálogo que só funciona no
 programador é pior do que nenhum. O mesmo diálogo serve para abrir/gravar cenas, abrir
 projetos, criar projetos e importar assets — muda o título, o que lista e o que o botão
 confirma. Tem `Up`, `Refresh` e campo de nome. ADR-064 regista a troca.
+
+Em modo **gravar**, clicar num ficheiro da lista preenche o campo de nome — gravar continua
+a ser o botão. Gravar por cima de um ficheiro que já existe pede confirmação dupla: o botão
+vira `Overwrite` e só o segundo clique substitui o ficheiro. É a mesma regra do `Discard` do
+diálogo de saída — sobrescrever um ficheiro é uma ação destrutiva, e um clique mal calibrado
+não a pode disparar.
 
 ---
 
