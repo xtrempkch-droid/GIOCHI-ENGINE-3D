@@ -115,6 +115,9 @@ pub fn read_input(ctx: &egui::Context, rect: Option<Rect>) -> ViewportInput {
     if hovered || dragging {
         input.pointer = pointer.interact_pos();
     }
+    // Read the modifier while dragging too: holding Ctrl snaps a drag even when the pointer
+    // has left the viewport rectangle, which is exactly when a long move happens.
+    input.toggle_modifier = ctx.input(|i| i.modifiers.command);
     if hovered {
         if pointer.button_down(egui::PointerButton::Secondary) {
             input.orbit = pointer.delta();
@@ -123,7 +126,6 @@ pub fn read_input(ctx: &egui::Context, rect: Option<Rect>) -> ViewportInput {
             input.pan = pointer.delta();
         }
         input.scroll = ctx.input(|i| i.smooth_scroll_delta.y);
-        input.toggle_modifier = ctx.input(|i| i.modifiers.command);
         if pointer.button_pressed(egui::PointerButton::Primary) {
             input.pressed = pointer.interact_pos();
         }
@@ -170,6 +172,8 @@ pub struct GizmoView {
     pub mode: crate::editor::EditorMode,
     /// The handle currently being dragged, if any.
     pub active: Option<crate::gizmos::GizmoHandle>,
+    /// Whether translate and rotate follow the scene's axes or the node's own.
+    pub space: crate::gizmos::GizmoSpace,
 }
 
 /// Draws the scene and, when one object is selected and a tool is armed, its gizmo.
@@ -221,7 +225,8 @@ pub fn draw_with_gizmo(
         if let Some(node) = scene.node(selected[0]) {
             let world = world_transform(scene, node);
             let center = Vec3::new(world.position[0], world.position[1], world.position[2]);
-            let geometry = gizmo_geometry(scene, node, center, camera, rect);
+            let geometry =
+                gizmo_geometry(scene, node, center, camera, rect, gizmo.mode, gizmo.space);
 
             let (min, max) = node_world_bounds(scene, node);
             if crate::gizmos::outline::is_visible(min, max) {
@@ -383,18 +388,34 @@ pub fn world_transform(scene: &Scene, node: &SceneNode) -> giochi_engine_3d::sce
     node.transform
 }
 
-/// The gizmo geometry for a node: screen-constant size, and — for the scale tool — turned by
-/// the node's world rotation, so its handles point along the axes it changes.
+/// The gizmo geometry for a node: screen-constant size, and handles turned by the node's
+/// world rotation when the tool works in local axes.
+///
+/// Scale is always local — "scale X" means the node's own X. Translate and rotate follow
+/// `space`, so the default world gizmo does not tilt when the object is rotated. The
+/// geometry is built here rather than in the gizmo modules so the drawing and the picking
+/// can never disagree about where the handles are.
 pub fn gizmo_geometry(
     scene: &Scene,
     node: &SceneNode,
     center: Vec3,
     camera: &OrbitCamera,
     rect: Rect,
+    mode: crate::editor::EditorMode,
+    space: crate::gizmos::GizmoSpace,
 ) -> crate::gizmos::GizmoGeometry {
     let geometry = crate::gizmos::GizmoGeometry::for_camera(center, camera, rect);
     let world = world_transform(scene, node);
-    geometry.with_rotation(glam::Quat::from_array(world.rotation))
+    let local = glam::Quat::from_array(world.rotation);
+    let rotated = match mode {
+        crate::editor::EditorMode::Scale => local,
+        crate::editor::EditorMode::Translate | crate::editor::EditorMode::Rotate => match space {
+            crate::gizmos::GizmoSpace::Local => local,
+            crate::gizmos::GizmoSpace::World => glam::Quat::IDENTITY,
+        },
+        crate::editor::EditorMode::Select => glam::Quat::IDENTITY,
+    };
+    geometry.with_rotation(rotated)
 }
 
 /// The node's world-space AABB as `(min, max)`.

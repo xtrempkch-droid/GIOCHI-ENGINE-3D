@@ -92,6 +92,37 @@ acrescentava nada. Agora o grupo é inserido primeiro por `add_node` (que atribu
 os filhos são ligados a ele; o teste GL do preview (`play_render`) desenha os dois
 objetos pelo studio shader e dois testes de unidade guardam a inserção e o undo/redo.
 
+### Adicionado — editor: clipboard, snap, espaço local, renomear e procura na hierarquia
+
+O `giochi-editor` ganha o lote de gestos que qualquer editor 3D maduro (Godot, Unity,
+Blender) tem e que faltava:
+
+- **Copiar / cortar / colar** (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`): o clipboard interno guarda
+  subárvores inteiras em ordem de documento; colar atribui ids novos e nomes únicos, torna as
+  raízes copiadas raízes da cena (deslocadas uma unidade em X e Z) e é **um** passo de undo.
+  `Ctrl+A` seleciona todos os nós.
+- **Snap** (grelha): segurar `Ctrl` durante um arrasto arredonda a posição a 0,5 unidades, o
+  ângulo a 15° e a escala a 0,1 (o fator nunca colapsa a zero); o botão `Snap` na barra do
+  viewport e `View > Snap to grid` ligam-no sem modificador. A barra de estado do viewport
+  mostra `snap` quando está ativo.
+- **Espaço local / mundo nos gizmos** (`X` ou o botão `World`/`Local` na barra): translação e
+  rotação passam a usar os eixos do próprio nó quando em `Local`; a escala continua sempre
+  local. A geometria do gizmo, o pick e o arrasto usam a mesma direção
+  (`GizmoGeometry::axis_dir`), por isso o que se desenha é o que se agarra.
+- **Renomear**: o menu de contexto da hierarquia ganha `Rename…`, que abre um modal com
+  Enter/Esc e grava como `SetNode` (um passo de undo); o nome no topo do inspector é agora um
+  campo editável.
+- **Enquadrar a seleção** (`F` ou `View > Frame Selection`): enquadra os bounds de todos os
+  nós selecionados, ou a cena inteira quando nada está selecionado.
+- **Procura na hierarquia**: um campo de pesquisa no topo do painel filtra por nome
+  (substring, sem distinguir maiúsculas) mantendo os ancestrais que dão acesso aos resultados.
+- O prompt de renomear é modal como o de sair: enquanto está aberto, `Delete`, `W` e `Ctrl+Z`
+  não chegam à cena, e `Esc` cancela o prompt em vez de fechar o editor.
+
+Testes novos: `snap` (4), `gizmo` (eixo local), hierarquia (filtro), `editor_state`
+(copy/paste/cut, select all/frame, rename, toggles) e `lib` (atalhos, snap no arrasto com
+Ctrl, arrasto em espaço local, rename a bloquear atalhos).
+
 ## [0.5.9] — 2026-12-13
 
 **ABI C 8**, sem símbolos novos: a adição é só de Rust. `giochi_engine_version()`

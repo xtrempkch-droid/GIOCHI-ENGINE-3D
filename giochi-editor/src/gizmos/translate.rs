@@ -37,7 +37,7 @@ pub fn pick(ray: Ray, geometry: GizmoGeometry, tolerance_points_from: f32) -> Op
 
     let mut best: Option<(f32, GizmoHandle)> = None;
     for handle in [GizmoHandle::X, GizmoHandle::Y, GizmoHandle::Z] {
-        let Some(axis) = handle.axis() else {
+        let Some(axis) = geometry.axis_dir(handle) else {
             continue;
         };
         let distance = distance_ray_to_segment(ray, geometry.center, geometry.tip(axis));
@@ -61,7 +61,7 @@ pub fn begin(
     geometry: GizmoGeometry,
     parent: ParentSpace,
 ) -> Option<super::Drag> {
-    let kind = match handle.axis() {
+    let kind = match geometry.axis_dir(handle) {
         Some(axis) => DragKind::TranslateAxis {
             start_parameter: closest_parameter_on_line(ray, geometry.center, axis)?,
         },

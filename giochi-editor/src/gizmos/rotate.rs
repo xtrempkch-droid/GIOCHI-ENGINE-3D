@@ -1,4 +1,5 @@
-//! Rotating: three rings around the selected object, one per world axis.
+//! Rotating: three rings around the selected object, one per axis — the scene's by default,
+//! or the node's own in local space.
 //!
 //! # Picking a ring
 //!
@@ -42,7 +43,7 @@ pub fn pick(
 
     let mut best: Option<(f32, GizmoHandle)> = None;
     for handle in [GizmoHandle::X, GizmoHandle::Y, GizmoHandle::Z] {
-        let Some(axis) = handle.axis() else {
+        let Some(axis) = geometry.axis_dir(handle) else {
             continue;
         };
         let Some(distance) = ring_distance(ray, geometry.center, axis, radius) else {
@@ -92,7 +93,7 @@ pub fn begin(
     geometry: GizmoGeometry,
     parent: ParentSpace,
 ) -> Option<super::Drag> {
-    let axis = handle.axis()?;
+    let axis = geometry.axis_dir(handle)?;
     Some(super::Drag {
         node,
         handle,

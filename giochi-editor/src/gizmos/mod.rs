@@ -17,12 +17,14 @@
 //! accumulates float error, and when phase 37 adds the undo stack it has exactly one
 //! `before`/`after` pair to push: `drag.start` and the node's final transform.
 //!
-//! # World axes, local storage
+//! # World axes by default, local storage
 //!
-//! The handles are world axes (X red, Y green, Z blue), which is what `W` in Unity and Godot
-//! gives and what a user expects. The scene stores *local* transforms, so a child of a
-//! rotated parent needs the world delta converted back — [`ParentSpace`] does that, and it
-//! is the reason a rotated parent does not make its children slide sideways.
+//! The handles are world axes by default (X red, Y green, Z blue), which is what `W` in Unity
+//! and Godot gives and what a user expects; `X` switches translate and rotate to the node's
+//! own axes ([`GizmoSpace::Local`]), and scale is always local. The scene stores *local*
+//! transforms, so a child of a rotated parent needs the world delta converted back —
+//! [`ParentSpace`] does that, and it is the reason a rotated parent does not make its
+//! children slide sideways.
 
 pub mod outline;
 pub mod paint;
@@ -75,6 +77,38 @@ impl GizmoHandle {
     pub const ALL: [GizmoHandle; 4] = [Self::X, Self::Y, Self::Z, Self::Center];
 }
 
+/// Whether the translate and rotate gizmos follow the scene's axes or the node's own.
+///
+/// Scale always uses the node's axes: "scale X" can only mean the axis the node itself
+/// measures along. The other two default to world space, which is what a beginner expects,
+/// and `X` switches them to the object's local axes for building a tilted rig.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GizmoSpace {
+    /// The scene's X/Y/Z.
+    #[default]
+    World,
+    /// The selected node's own X/Y/Z.
+    Local,
+}
+
+impl GizmoSpace {
+    /// The name a toolbar or a log line uses.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::World => "world",
+            Self::Local => "local",
+        }
+    }
+
+    /// The other space, for a toggle button.
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::World => Self::Local,
+            Self::Local => Self::World,
+        }
+    }
+}
+
 /// Where and how big the gizmo is this frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GizmoGeometry {
@@ -82,9 +116,8 @@ pub struct GizmoGeometry {
     pub center: Vec3,
     /// Arrow length in world units, chosen so it is [`ARROW_POINTS`] long on screen.
     pub length: f32,
-    /// The node's world rotation, so the scale handles can lie along the axes the scale
-    /// actually changes. Identity for the translate and rotate gizmos, which work in world
-    /// axes.
+    /// The rotation applied to the handle axes. Identity for a world-space translate or
+    /// rotate gizmo; the node's world rotation for scale and for local-space gizmos.
     pub rotation: glam::Quat,
 }
 
@@ -118,7 +151,8 @@ impl GizmoGeometry {
     ///
     /// Scale is a property of the node's own axes, so its handles have to point along them:
     /// dragging the "X" of a node rotated 45° must change `scale.x`, and an arrow along the
-    /// world X would point at a different edge from the one it changes.
+    /// world X would point at a different edge from the one it changes. Local-space
+    /// translate and rotate set the same rotation for the same reason.
     pub const fn with_rotation(self, rotation: glam::Quat) -> Self {
         Self { rotation, ..self }
     }
@@ -136,6 +170,9 @@ impl GizmoGeometry {
     }
 
     /// The world-space tip of `axis`.
+    ///
+    /// `axis` is the direction the arrow already points in, so callers pass
+    /// [`GizmoGeometry::axis_dir`] rather than a raw handle axis.
     pub fn tip(&self, axis: Vec3) -> Vec3 {
         self.center + axis * self.length
     }
@@ -262,7 +299,7 @@ impl Drag {
     pub fn transform_for(&self, ray: picker::Ray) -> NodeTransform {
         match self.kind {
             DragKind::TranslateAxis { start_parameter } => {
-                let Some(axis) = self.handle.axis() else {
+                let Some(axis) = self.geometry.axis_dir(self.handle) else {
                     return self.start;
                 };
                 let Some(current) =
@@ -304,7 +341,7 @@ impl Drag {
                 start_angle,
                 accumulated,
             } => {
-                let Some(axis) = self.handle.axis() else {
+                let Some(axis) = self.geometry.axis_dir(self.handle) else {
                     return self.start;
                 };
                 let Some(angle) = rotate::angle_on_plane(ray, self.geometry.center, axis) else {
@@ -361,7 +398,7 @@ impl Drag {
             accumulated,
         } = &mut self.kind
         {
-            let Some(axis) = self.handle.axis() else {
+            let Some(axis) = self.geometry.axis_dir(self.handle) else {
                 return;
             };
             if let Some(angle) = rotate::angle_on_plane(ray, self.geometry.center, axis) {
@@ -414,6 +451,20 @@ mod tests {
     fn the_tip_is_one_length_along_the_axis() {
         let geometry = GizmoGeometry::frozen(Vec3::new(1.0, 2.0, 3.0), 2.0);
         assert_eq!(geometry.tip(Vec3::Y), Vec3::new(1.0, 4.0, 3.0));
+    }
+
+    #[test]
+    fn a_local_gizmo_turns_its_axes_with_the_rotation() {
+        let rotation = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let geometry = GizmoGeometry::frozen(Vec3::ZERO, 2.0).with_rotation(rotation);
+        let x = geometry
+            .axis_dir(GizmoHandle::X)
+            .expect("a direction handle");
+        assert!(x.z < -0.99, "local X should point along world -Z: {x:?}");
+        assert!(geometry.tip(x).z < -1.9);
+        assert!(geometry.axis_dir(GizmoHandle::Center).is_none());
+        assert_eq!(GizmoSpace::World.toggled(), GizmoSpace::Local);
+        assert_eq!(GizmoSpace::Local.toggled(), GizmoSpace::World);
     }
 
     #[test]

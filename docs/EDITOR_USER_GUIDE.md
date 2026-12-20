@@ -87,6 +87,7 @@ Já funcionam:
 | Gravar | `File > Save` | `Ctrl+S` |
 | Gravar como | `File > Save As…` | `Ctrl+Shift+S` |
 | Enquadrar a cena | `View > Frame Scene` | — |
+| Enquadrar a seleção | `View > Frame Selection` | `F` |
 | Mostrar/esconder painéis | `View` | — |
 | Sair | `File > Exit` | `Esc` |
 
@@ -104,6 +105,11 @@ Substituir uma cena com alterações por gravar é recusado: grave primeiro.
 | `Esc` | Sair — exceto quando a consola, um diálogo ou um campo de texto tem o foco |
 | `Ctrl+I` | Importar um asset para o projeto |
 | `Q` / `W` / `E` / `R` | select / translate / rotate / scale |
+| `X` | alternar eixos do gizmo entre mundo e locais do nó |
+| `F` | enquadrar a seleção (ou a cena inteira, sem seleção) |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | copiar / cortar / colar a seleção |
+| `Ctrl+A` | selecionar todos os nós |
+| `Ctrl` (durante um arrasto) | snap: posição 0,5 · ângulo 15° · escala 0,1 |
 | `Ctrl+D` | duplicar a seleção |
 | `Del` / `Backspace` | apagar a seleção |
 | `Ctrl+Z` | desfazer |
@@ -139,6 +145,10 @@ se vê. O mais próximo ao longo do raio ganha. A seleção é guardada por id e
 |---|---|
 | criar | o botão `+` no topo do painel, ou `Edit > Create` — cubo, esfera, cilindro, cone, plano, grupo, luz e câmara |
 | showcase | o mesmo menu cria a **Material Sphere** (4 quadrantes de material com texturas procedurais) e a **Droplet Sphere** (22 gotas tipo vidro) — um grupo com filhos, um passo de undo |
+| copiar / cortar / colar | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` (ou `Edit > Copy/Cut/Paste`) — obtém ids novos, nomes únicos e é um passo de undo |
+| selecionar tudo | `Ctrl+A` |
+| renomear | menu de contexto da linha (`Rename…`, modal com Enter/Esc) ou o campo de nome no topo do inspector |
+| procurar | campo `Search nodes…` no topo do painel: filtra por nome mantendo os ancestrais |
 | duplicar | `Ctrl+D`, `Edit > Duplicate`, ou o menu de contexto da linha |
 | apagar | `Del`/`Backspace`, `Edit > Delete`, ou o menu de contexto |
 | mudar de pai | arrastar uma linha para cima de outra; largar no espaço vazio move para a raiz |
@@ -153,6 +163,9 @@ Regras que valem a pena saber:
 - **duplicar copia a subárvore inteira** (um carro sem as rodas não serve) com ids novos,
   deslocada uma unidade em X e Z para não ficar escondida atrás do original; se a seleção
   tiver um pai e um filho, só o pai é duplicado — o filho vem dentro da cópia;
+- **copiar/colar** usa um clipboard interno: as raízes copiadas passam a raízes da cena (a
+  hierarquia copiada é preservada), recebem nomes únicos e ids novos, e o clipboard sobrevive
+  a abrir outra cena;
 - **ids nunca são reaproveitados**: apagar e criar não devolve o id do objeto apagado;
 - **mudar de pai não move o objeto**: os números locais ficam como estão e o objeto passa a
   acompanhar o novo pai, que é o que "ser filho" significa;
@@ -203,6 +216,15 @@ mesmas de qualquer pacote 3D:
 O gizmo aparece **só** quando há exatamente um objeto selecionado. Com zero ou com vários não
 há handles: um gizmo que significasse "a média destes objetos" seria uma funcionalidade que
 ninguém pediu.
+
+A barra flutuante tem também dois botões de estado:
+
+- **`Snap`** (ou `View > Snap to grid`): arredonda o resultado de cada arrasto — 0,5 unidades
+  na posição, 15° na rotação, 0,1 na escala. Segurar **`Ctrl`** durante o arrasto faz o mesmo
+  sem ligar o botão; a barra de estado do viewport mostra `snap` quando está ligado.
+- **`World` / `Local`** (ou `X`): em `World` as setas e os anéis seguem os eixos da cena; em
+  `Local` seguem os eixos do próprio nó (útil num objeto rodado). A escala é sempre local,
+  porque "escalar X" só pode significar o eixo do próprio objeto.
 
 Como arrastar:
 
@@ -502,6 +524,9 @@ de pintura duplicado no editor.
 | `project.rs` | `Project`, `AssetKind`, `AssetEntry`, importação com nomes únicos, scan |
 | `panels/asset_browser.rs` | filtros, listagem, preview, `AssetDrag`, drop de textura |
 | `editor/theme.rs` | paleta e escala tipográfica do editor |
+| `editor/snap.rs` | arredondamento de arrastos (posição 0,5, rotação 15°, escala 0,1) |
+| `editor/node_edit.rs` | criar, duplicar, copiar/colar, apagar, mudar de pai, showcases |
+| `editor/procedural.rs` | texturas procedurais do showcase (BMP 256×256) |
 
 O desenho do viewport acontece **antes** do egui, com o retângulo que o layout produziu no
 frame anterior: assim uma linha projetada uns pixels fora do viewport não aparece por cima

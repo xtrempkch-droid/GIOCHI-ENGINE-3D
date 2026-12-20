@@ -249,6 +249,90 @@ pub fn duplicate(scene: &mut Scene, id: SceneNodeId, offset: [f32; 3]) -> Vec<Sc
     mapping.into_iter().map(|(_, to)| to).collect()
 }
 
+/// The ids that are not inside another selected node's subtree.
+fn roots_of(scene: &Scene, ids: &[SceneNodeId]) -> Vec<SceneNodeId> {
+    ids.iter()
+        .copied()
+        .filter(|id| scene.node(*id).is_some())
+        .filter(|id| {
+            !ids.iter()
+                .any(|other| other != id && scene.subtree(*other).contains(id))
+        })
+        .collect()
+}
+
+/// Captures nodes and their subtrees, for the clipboard.
+///
+/// A node whose ancestor is also selected is skipped: its subtree is already in the copy.
+/// The order is document order (parents before children), which is what [`paste`] needs.
+pub fn copy(scene: &Scene, ids: &[SceneNodeId]) -> Vec<SceneNode> {
+    let mut out = Vec::new();
+    let mut seen: Vec<SceneNodeId> = Vec::new();
+    for root in roots_of(scene, ids) {
+        for member in scene.subtree(root) {
+            if seen.contains(&member) {
+                continue;
+            }
+            if let Some(node) = scene.node(member) {
+                out.push(node.clone());
+                seen.push(member);
+            }
+        }
+    }
+    out
+}
+
+/// Pastes nodes captured by [`copy`] back into `scene`, with fresh ids and unique names.
+///
+/// A node whose parent was outside the copied set becomes a root. The copied roots are
+/// offset by `offset` so a paste does not hide exactly behind the original. Returns the new
+/// ids in the order the nodes were added.
+pub fn paste(scene: &mut Scene, clipboard: &[SceneNode], offset: [f32; 3]) -> Vec<SceneNodeId> {
+    let mut mapping: Vec<(SceneNodeId, SceneNodeId)> = Vec::with_capacity(clipboard.len());
+    for node in clipboard {
+        let parent_copied = node
+            .parent
+            .is_some_and(|parent| clipboard.iter().any(|other| other.id == parent));
+        let mut copy = node.clone();
+        copy.id = SceneNodeId::new(0);
+        copy.parent = None;
+        copy.name = unique_name(scene, &node.name);
+        if !parent_copied {
+            copy.transform.position = [
+                node.transform.position[0] + offset[0],
+                node.transform.position[1] + offset[1],
+                node.transform.position[2] + offset[2],
+            ];
+        }
+        let stored = scene.add_node(copy);
+        mapping.push((node.id, stored.id));
+    }
+
+    for node in clipboard {
+        let Some(new_id) = mapping
+            .iter()
+            .find(|(from, _)| *from == node.id)
+            .map(|(_, to)| *to)
+        else {
+            continue;
+        };
+        let parent = node.parent.and_then(|parent| {
+            mapping
+                .iter()
+                .find(|(from, _)| *from == parent)
+                .map(|(_, to)| *to)
+        });
+        if let Some(mut stored) = scene.node(new_id).cloned() {
+            if stored.parent != parent {
+                stored.parent = parent;
+                scene.replace_node(stored);
+            }
+        }
+    }
+
+    mapping.into_iter().map(|(_, to)| to).collect()
+}
+
 /// Deletes every node in `ids`, plus their subtrees. Returns how many nodes went away.
 ///
 /// A node whose ancestor is also in `ids` is skipped: `remove_node` already took it, and

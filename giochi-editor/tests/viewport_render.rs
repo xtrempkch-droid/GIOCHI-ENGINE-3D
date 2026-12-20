@@ -271,6 +271,7 @@ fn the_gizmo_reaches_the_framebuffer() {
         viewport::GizmoView {
             mode: giochi_editor::editor::EditorMode::Translate,
             active: Some(giochi_editor::gizmos::GizmoHandle::X),
+            space: giochi_editor::gizmos::GizmoSpace::World,
         },
     );
     let (_, _, with) = engine.render().read_pixels_rgba().expect("read");
@@ -330,6 +331,7 @@ fn the_scale_gizmo_and_the_selection_box_reach_the_framebuffer() {
             viewport::GizmoView {
                 mode,
                 active: Some(giochi_editor::gizmos::GizmoHandle::Y),
+                space: giochi_editor::gizmos::GizmoSpace::World,
             },
         );
         engine.render().read_pixels_rgba().expect("read").2

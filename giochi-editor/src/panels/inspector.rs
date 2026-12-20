@@ -76,7 +76,7 @@ pub fn draw(ui: &mut egui::Ui, state: &mut EditorState, theme: &EditorTheme) -> 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            header(ui, &edited, theme);
+            changed |= header(ui, &mut edited, theme);
 
             egui::CollapsingHeader::new("Transform")
                 .default_open(true)
@@ -137,16 +137,27 @@ pub fn draw(ui: &mut egui::Ui, state: &mut EditorState, theme: &EditorTheme) -> 
     }
 }
 
-fn header(ui: &mut egui::Ui, node: &SceneNode, theme: &EditorTheme) {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(&node.name).strong());
-        ui.label(
-            egui::RichText::new(format!("{} {}", node.kind(), node.id))
-                .small()
-                .color(theme.muted),
-        );
-    });
+fn header(ui: &mut egui::Ui, node: &mut SceneNode, theme: &EditorTheme) -> bool {
+    let changed = ui
+        .horizontal(|ui| {
+            let changed = ui
+                .add(
+                    egui::TextEdit::singleline(&mut node.name)
+                        .desired_width(150.0)
+                        .font(egui::TextStyle::Body),
+                )
+                .on_hover_text("Edit the node's name")
+                .changed();
+            ui.label(
+                egui::RichText::new(format!("{} {}", node.kind(), node.id))
+                    .small()
+                    .color(theme.muted),
+            );
+            changed
+        })
+        .inner;
     ui.separator();
+    changed
 }
 
 fn hint(ui: &mut egui::Ui, text: &str, theme: &EditorTheme) {

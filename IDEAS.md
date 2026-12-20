@@ -26,12 +26,14 @@ necessária para o que o plano pede nas fases 30–40.
 - [ ] **Malha de seleção com vários objetos**: mover/rodar/escalar N objetos em conjunto. O
   gizmo só aparece com exatamente um selecionado; fazê-lo com vários exige decidir o que a
   rotação significa em torno de que ponto.
-- [ ] **Renomear inline na hierarquia** (`F2` na linha) — hoje o nome vem do tipo e só muda
-  editando o JSON.
+- [x] ~~**Renomear na hierarquia**~~ — entregue: menu de contexto `Rename…` (modal, Enter/Esc,
+  um passo de undo) e o nome no inspector é um campo editável. Inline na linha da árvore
+  continua em aberto.
 - [ ] **Duplicar com arrasto** (arrastar a linha com `Alt` cria a cópia onde cair).
-- [ ] **Modo local/global** para os gizmos de translação e rotação (`X` alterna em todos os
-  pacotes); a escala já é local por necessidade (ADR-067).
-- [ ] **Snap** (grelha e ângulos) com uma tecla modificadora.
+- [x] ~~**Modo local/global** para os gizmos de translação e rotação (`X` alterna em todos os
+  pacotes)~~ — entregue; a escala já era local por necessidade (ADR-067).
+- [x] ~~**Snap** (grelha e ângulos) com uma tecla modificadora~~ — entregue: `Ctrl` durante o
+  arrasto, mais o toggle `Snap` na barra do viewport.
 - [ ] **Play com física e gameplay dentro do editor**: hoje o preview desenha a cena como está
   (ADR-071). Um runtime de jogo no editor é âmbito da Fase 41+.
 - [ ] **Pause/Stop no preview**: só fazem sentido quando houver simulação para pausar.

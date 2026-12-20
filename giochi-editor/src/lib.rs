@@ -181,10 +181,12 @@ pub fn run(options: EditorOptions) -> Result<EditorRunStats, GiochiError> {
                         keycode: Some(Keycode::Escape),
                         ..
                     } => {
-                        // A text field that wants the keyboard owns `Esc` too; phase 30
-                        // has none, but the check is what keeps phase 36's inline rename
-                        // from closing the editor.
-                        if !egui_wants_keyboard {
+                        // A text field that wants the keyboard owns `Esc` too; the rename
+                        // prompt reads it to cancel itself instead of quitting the editor.
+                        if !egui_wants_keyboard
+                            && state.quit_prompt.is_none()
+                            && state.rename.is_none()
+                        {
                             state.request_quit();
                         }
                     }
@@ -213,6 +215,7 @@ pub fn run(options: EditorOptions) -> Result<EditorRunStats, GiochiError> {
                 editor::viewport::GizmoView {
                     mode: state.mode,
                     active: state.drag.as_ref().map(|drag| drag.handle),
+                    space: state.gizmo_space,
                 },
             );
         }
@@ -225,6 +228,7 @@ pub fn run(options: EditorOptions) -> Result<EditorRunStats, GiochiError> {
             // The prompt is drawn after the panels so it is on top of them, and inside the
             // same closure so the answer is applied on the next frame.
             editor::layout::draw_help_windows(ctx, &mut state, &theme);
+            editor::layout::draw_rename_prompt(ctx, &mut state, &theme);
             editor::layout::draw_quit_prompt(ctx, &mut state, &theme);
             engine.devtools_mut().draw_console_panel(ctx, screen);
         });
@@ -428,6 +432,18 @@ fn apply_viewport_interaction(
             if let Some(ray) = gizmos::picker::ray_through(position, rect, camera) {
                 drag.advance(ray);
                 let transform = drag.transform_for(ray);
+                let snapping = state.snap || input.toggle_modifier;
+                let transform = if snapping {
+                    if drag.is_rotation() {
+                        editor::snap::snap_rotation(transform)
+                    } else if drag.is_scale() {
+                        editor::snap::snap_scale(transform)
+                    } else {
+                        editor::snap::snap_translation(transform)
+                    }
+                } else {
+                    transform
+                };
                 if let Some(scene) = state.scene.as_mut() {
                     if let Some(node) = scene.node_mut(drag.node) {
                         node.transform = transform;
@@ -468,7 +484,15 @@ fn begin_gizmo_drag(
 
     let world = editor::viewport::world_transform(scene, &node);
     let center = glam::Vec3::new(world.position[0], world.position[1], world.position[2]);
-    let geometry = editor::viewport::gizmo_geometry(scene, &node, center, camera, rect);
+    let geometry = editor::viewport::gizmo_geometry(
+        scene,
+        &node,
+        center,
+        camera,
+        rect,
+        state.mode,
+        state.gizmo_space,
+    );
 
     let parent = parent_space(scene, &node);
     let id: SceneNodeId = node.id;
@@ -566,7 +590,7 @@ fn init_image_support() {
 /// `Ctrl+Shift+S` is checked before `Ctrl+S`: egui's `consume_key` ignores extra
 /// modifiers, so the other order would make "Save As" also save.
 fn handle_shortcuts(ctx: &egui::Context, state: &mut editor::EditorState, wants_keyboard: bool) {
-    if wants_keyboard || state.quit_prompt.is_some() {
+    if wants_keyboard || state.quit_prompt.is_some() || state.rename.is_some() {
         return;
     }
     let modifiers = egui::Modifiers::COMMAND;
@@ -576,12 +600,21 @@ fn handle_shortcuts(ctx: &egui::Context, state: &mut editor::EditorState, wants_
     let mut open = false;
     let mut new = false;
     let mut import = false;
+    let mut copy = false;
+    let mut cut = false;
+    let mut paste = false;
+    let mut select_all = false;
     ctx.input_mut(|input| {
         save_as = input.consume_key(with_shift, egui::Key::S);
         save = input.consume_key(modifiers, egui::Key::S);
         open = input.consume_key(modifiers, egui::Key::O);
         new = input.consume_key(modifiers, egui::Key::N);
         import = input.consume_key(modifiers, egui::Key::I);
+        // `Ctrl+X` is consumed before the bare `X` below, so Cut wins over the space toggle.
+        cut = input.consume_key(modifiers, egui::Key::X);
+        copy = input.consume_key(modifiers, egui::Key::C);
+        paste = input.consume_key(modifiers, egui::Key::V);
+        select_all = input.consume_key(modifiers, egui::Key::A);
     });
     // Undo/redo. `Ctrl+Shift+Z` is the other redo every editor accepts, and it has to be
     // checked before `Ctrl+Z` because `consume_key` ignores extra modifiers.
@@ -620,8 +653,12 @@ fn handle_shortcuts(ctx: &egui::Context, state: &mut editor::EditorState, wants_
     });
 
     let mut play = false;
+    let mut frame = false;
+    let mut toggle_space = false;
     ctx.input_mut(|input| {
         play = input.consume_key(egui::Modifiers::NONE, egui::Key::F5);
+        frame = input.consume_key(egui::Modifiers::NONE, egui::Key::F);
+        toggle_space = input.consume_key(egui::Modifiers::NONE, egui::Key::X);
     });
 
     if play {
@@ -630,10 +667,22 @@ fn handle_shortcuts(ctx: &egui::Context, state: &mut editor::EditorState, wants_
         state.redo();
     } else if undo_key {
         state.undo();
+    } else if cut {
+        state.cut_selected();
+    } else if copy {
+        state.copy_selected();
+    } else if paste {
+        state.paste_clipboard();
+    } else if select_all {
+        state.select_all();
     } else if delete {
         state.delete_selected();
     } else if duplicate {
         state.duplicate_selected();
+    } else if frame {
+        state.frame_selected();
+    } else if toggle_space {
+        state.toggle_gizmo_space();
     } else if save_as {
         state.save_dialog();
     } else if save {
@@ -730,13 +779,21 @@ mod tests {
         let node = scene.node(state.primary().expect("node")).expect("node");
         let world = editor::viewport::world_transform(scene, node);
         let center = glam::Vec3::new(world.position[0], world.position[1], world.position[2]);
-        let geometry = gizmos::GizmoGeometry::for_camera(center, &state.viewport_camera, rect);
+        let geometry = editor::viewport::gizmo_geometry(
+            scene,
+            node,
+            center,
+            &state.viewport_camera,
+            rect,
+            state.mode,
+            state.gizmo_space,
+        );
         let view = glam::Mat4::from_cols_array(
             &state
                 .viewport_camera
                 .view_projection(rect.width() / rect.height()),
         );
-        let axis = handle.axis().expect("a direction handle");
+        let axis = geometry.axis_dir(handle).expect("a direction handle");
         editor::viewport::project_point(geometry.tip(axis), &view, rect).expect("on screen")
     }
 
@@ -881,6 +938,76 @@ mod tests {
         assert_eq!(state.mode, editor::EditorMode::Scale);
         press_key(&mut state, egui::Key::Q);
         assert_eq!(state.mode, editor::EditorMode::Select);
+    }
+
+    #[test]
+    fn ctrl_c_ctrl_v_and_ctrl_x_work_from_the_keyboard() {
+        let mut state = state_with_default_scene();
+        state.select(Some(editor::EntityId(1)));
+        press_key_with(&mut state, egui::Key::C, egui::Modifiers::COMMAND);
+        assert_eq!(state.clipboard.len(), 1);
+
+        press_key_with(&mut state, egui::Key::V, egui::Modifiers::COMMAND);
+        assert_eq!(
+            state.scene.as_ref().expect("scene").nodes.len(),
+            4,
+            "paste added a copy of the cube"
+        );
+        assert_eq!(state.selected.len(), 1);
+        assert_ne!(state.primary(), Some(editor::EntityId(1)));
+
+        press_key_with(&mut state, egui::Key::X, egui::Modifiers::COMMAND);
+        assert_eq!(
+            state.scene.as_ref().expect("scene").nodes.len(),
+            3,
+            "cut removed the pasted cube"
+        );
+        assert!(!state.clipboard.is_empty(), "and kept it on the clipboard");
+    }
+
+    #[test]
+    fn ctrl_a_selects_everything_and_f_frames_the_selection() {
+        let mut state = state_with_default_scene();
+        press_key_with(&mut state, egui::Key::A, egui::Modifiers::COMMAND);
+        assert_eq!(state.selected.len(), 3);
+
+        state.select(Some(editor::EntityId(1)));
+        state.viewport_camera =
+            editor::OrbitCamera::looking_at(glam::Vec3::new(0.0, 0.5, 0.0), 60.0);
+        press_key(&mut state, egui::Key::F);
+        assert!(
+            state.viewport_camera.distance < 20.0,
+            "F framed the cube, got {}",
+            state.viewport_camera.distance
+        );
+    }
+
+    #[test]
+    fn x_toggles_between_world_and_local_gizmo_axes() {
+        let mut state = state_with_default_scene();
+        assert_eq!(state.gizmo_space, gizmos::GizmoSpace::World);
+        press_key(&mut state, egui::Key::X);
+        assert_eq!(state.gizmo_space, gizmos::GizmoSpace::Local);
+        press_key(&mut state, egui::Key::X);
+        assert_eq!(state.gizmo_space, gizmos::GizmoSpace::World);
+    }
+
+    #[test]
+    fn the_rename_prompt_owns_the_keyboard_against_shortcuts() {
+        let mut state = state_with_default_scene();
+        state.begin_rename(editor::EntityId(1));
+        press_key(&mut state, egui::Key::W);
+        assert_eq!(state.mode, editor::EditorMode::Select);
+        press_key(&mut state, egui::Key::Delete);
+        assert!(
+            state
+                .scene
+                .as_ref()
+                .expect("scene")
+                .node(editor::EntityId(1))
+                .is_some(),
+            "no editing shortcut fires while the rename prompt is up"
+        );
     }
 
     #[test]
@@ -1031,6 +1158,103 @@ mod tests {
         assert!(after[0] > start[0] + 0.2, "{after:?}");
         assert!((after[1] / after[0] - start[1] / start[0]).abs() < 1e-4);
         assert!((after[2] / after[0] - start[2] / start[0]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn ctrl_snaps_a_drag_to_the_grid() {
+        let mut state = state_with_default_scene();
+        state.set_mode(editor::EditorMode::Translate);
+        let rect = test_rect();
+        let camera = state.viewport_camera;
+        let start = state
+            .scene
+            .as_ref()
+            .expect("scene")
+            .node(editor::EntityId(1))
+            .expect("cube")
+            .transform
+            .position;
+
+        let grab = arrow_tip(&state, gizmos::GizmoHandle::X);
+        apply_viewport_interaction(&mut state, &press(grab), rect, &camera);
+        let input = editor::ViewportInput {
+            hovered: true,
+            pointer: Some(grab + egui::vec2(60.0, 0.0)),
+            toggle_modifier: true,
+            ..editor::ViewportInput::default()
+        };
+        apply_viewport_interaction(&mut state, &input, rect, &camera);
+
+        let after = state
+            .scene
+            .as_ref()
+            .expect("scene")
+            .node(editor::EntityId(1))
+            .expect("cube")
+            .transform
+            .position;
+        assert!(after[0] > start[0], "{start:?} -> {after:?}");
+        let steps = after[0] / editor::snap::TRANSLATE_STEP;
+        assert!(
+            (steps - steps.round()).abs() < 1e-4,
+            "snapped to 0.5 steps: {after:?}"
+        );
+        assert_eq!(after[1], start[1]);
+        assert_eq!(after[2], start[2]);
+    }
+
+    #[test]
+    fn a_local_space_arrow_moves_along_the_nodes_own_axis() {
+        let mut state = state_with_default_scene();
+        // Turn the cube 90° about Y: its local X now points along world -Z.
+        let rotation = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        if let Some(scene) = state.scene.as_mut() {
+            if let Some(node) = scene.node_mut(editor::EntityId(1)) {
+                node.transform.rotation = [rotation.x, rotation.y, rotation.z, rotation.w];
+            }
+        }
+        state.set_mode(editor::EditorMode::Translate);
+        state.toggle_gizmo_space();
+        assert_eq!(state.gizmo_space, gizmos::GizmoSpace::Local);
+
+        let rect = test_rect();
+        let camera = state.viewport_camera;
+        let start = state
+            .scene
+            .as_ref()
+            .expect("scene")
+            .node(editor::EntityId(1))
+            .expect("cube")
+            .transform
+            .position;
+
+        let grab = arrow_tip(&state, gizmos::GizmoHandle::X);
+        apply_viewport_interaction(&mut state, &press(grab), rect, &camera);
+        assert!(state.drag.is_some(), "the press grabbed the local X arrow");
+
+        let input = editor::ViewportInput {
+            hovered: true,
+            pointer: Some(grab + egui::vec2(60.0, 0.0)),
+            ..editor::ViewportInput::default()
+        };
+        apply_viewport_interaction(&mut state, &input, rect, &camera);
+
+        let after = state
+            .scene
+            .as_ref()
+            .expect("scene")
+            .node(editor::EntityId(1))
+            .expect("cube")
+            .transform
+            .position;
+        assert!(
+            (after[0] - start[0]).abs() < 1e-4,
+            "world X must not change: {start:?} -> {after:?}"
+        );
+        assert!(
+            (after[2] - start[2]).abs() > 0.2,
+            "it moved along the node's X (world Z): {start:?} -> {after:?}"
+        );
     }
 
     #[test]

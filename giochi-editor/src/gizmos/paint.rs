@@ -35,7 +35,7 @@ pub fn translate(
 ) {
     let view_projection = projection(camera, rect);
     for handle in [GizmoHandle::X, GizmoHandle::Y, GizmoHandle::Z] {
-        let Some(axis) = handle.axis() else {
+        let Some(axis) = geometry.axis_dir(handle) else {
             continue;
         };
         let color = color_for(handle, active);
@@ -57,7 +57,7 @@ pub fn rotate(
     let view_projection = projection(camera, rect);
     let radius = geometry.units_per_point() * RING_POINTS;
     for handle in [GizmoHandle::X, GizmoHandle::Y, GizmoHandle::Z] {
-        let Some(axis) = handle.axis() else {
+        let Some(axis) = geometry.axis_dir(handle) else {
             continue;
         };
         let color = color_for(handle, active);

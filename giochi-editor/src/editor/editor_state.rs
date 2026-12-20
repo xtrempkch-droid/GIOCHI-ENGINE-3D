@@ -13,6 +13,7 @@ use crate::editor::autosave::Autosave;
 use crate::editor::command::{Command, CommandStack};
 use crate::editor::dialog::FileDialog;
 use crate::editor::orbit_camera::OrbitCamera;
+use crate::gizmos::GizmoSpace;
 use crate::panels::asset_browser::AssetBrowserState;
 use crate::project::Project;
 use crate::settings::EditorSettings;
@@ -153,6 +154,15 @@ pub enum QuitChoice {
     Cancel,
 }
 
+/// The state of the rename prompt while it is up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameState {
+    /// The node being renamed.
+    pub id: EntityId,
+    /// The text in the field, seeded from the node's current name.
+    pub text: String,
+}
+
 /// The state of the quit prompt while it is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct QuitPrompt {
@@ -236,6 +246,16 @@ pub struct EditorState {
     quit_after_save: bool,
     /// Set by the window close button, `Esc`, or `File > Exit`.
     quit_requested: bool,
+    /// The clipboard: copied subtrees, in document order, waiting to be pasted.
+    pub clipboard: Vec<giochi_engine_3d::scene::SceneNode>,
+    /// Whether a drag snaps to the grid even without Ctrl held.
+    pub snap: bool,
+    /// Whether the translate and rotate gizmos follow the scene's axes or the node's own.
+    pub gizmo_space: GizmoSpace,
+    /// The rename prompt, while it is up.
+    pub rename: Option<RenameState>,
+    /// The hierarchy panel's search filter.
+    pub hierarchy_filter: String,
 }
 
 impl Default for EditorState {
@@ -274,6 +294,11 @@ impl EditorState {
             show_preferences: false,
             quit_after_save: false,
             quit_requested: false,
+            clipboard: Vec::new(),
+            snap: false,
+            gizmo_space: GizmoSpace::World,
+            rename: None,
+            hierarchy_filter: String::new(),
         }
     }
 
@@ -824,6 +849,192 @@ impl EditorState {
             )));
             self.status = Status::info(format!("Duplicated {created} node(s)"));
         }
+    }
+
+    /// Copies the selected nodes and their subtrees into the internal clipboard.
+    ///
+    /// Returns how many nodes were copied; the clipboard is left untouched when there was
+    /// nothing to copy, so a stray Ctrl+C does not lose what the user copied before.
+    pub fn copy_selected(&mut self) -> usize {
+        let Some(scene) = self.scene.as_ref() else {
+            self.report(Status::warning("No scene open"));
+            return 0;
+        };
+        let nodes = crate::editor::node_edit::copy(scene, &self.selected);
+        if nodes.is_empty() {
+            self.report(Status::warning("Nothing to copy"));
+            return 0;
+        }
+        let count = nodes.len();
+        self.clipboard = nodes;
+        self.status = Status::info(format!("Copied {count} node(s)"));
+        count
+    }
+
+    /// Copies the selection, then deletes it.
+    pub fn cut_selected(&mut self) {
+        let count = self.copy_selected();
+        if count == 0 {
+            return;
+        }
+        self.delete_selected();
+        self.status = Status::info(format!("Cut {count} node(s)"));
+    }
+
+    /// Pastes the clipboard as new nodes, selecting the copies as one undo step.
+    pub fn paste_clipboard(&mut self) {
+        if self.clipboard.is_empty() {
+            self.report(Status::warning("Clipboard is empty"));
+            return;
+        }
+        let clipboard = self.clipboard.clone();
+        let Some(scene) = self.scene.as_mut() else {
+            self.report(Status::warning("No scene open"));
+            return;
+        };
+        let copies = crate::editor::node_edit::paste(scene, &clipboard, DUPLICATE_OFFSET);
+        if copies.is_empty() {
+            return;
+        }
+        let nodes: Vec<_> = copies
+            .iter()
+            .filter_map(|id| scene.node(*id).cloned())
+            .collect();
+        let count = copies.len();
+        self.selected = copies;
+        self.apply_command(Box::new(crate::editor::command::AddNodes::new(
+            nodes,
+            "Paste node(s)",
+        )));
+        self.status = Status::info(format!("Pasted {count} node(s)"));
+    }
+
+    /// Selects every node in the scene.
+    pub fn select_all(&mut self) {
+        let Some(scene) = self.scene.as_ref() else {
+            return;
+        };
+        self.selected = scene.nodes.iter().map(|node| node.id).collect();
+        let count = self.selected.len();
+        self.status = if count == 0 {
+            Status::info("Nothing to select")
+        } else {
+            Status::info(format!("Selected {count} node(s)"))
+        };
+    }
+
+    /// Frames the selection, or the whole scene when nothing is selected.
+    pub fn frame_selected(&mut self) {
+        let Some(scene) = self.scene.as_ref() else {
+            return;
+        };
+        let selected: Vec<_> = self
+            .selected
+            .iter()
+            .filter_map(|id| scene.node(*id))
+            .collect();
+        let count = selected.len();
+        let bounds = if selected.is_empty() {
+            scene.mesh_bounds()
+        } else {
+            let mut union: Option<([f32; 3], [f32; 3])> = None;
+            for node in &selected {
+                let (min, max) = crate::editor::viewport::node_world_bounds(scene, node);
+                union = Some(match union {
+                    None => (min, max),
+                    Some((lo, hi)) => (
+                        [lo[0].min(min[0]), lo[1].min(min[1]), lo[2].min(min[2])],
+                        [hi[0].max(max[0]), hi[1].max(max[1]), hi[2].max(max[2])],
+                    ),
+                });
+            }
+            union
+        };
+        match bounds {
+            Some((min, max)) => {
+                self.viewport_camera.frame_aabb(min, max);
+                self.status = Status::info(if count == 0 {
+                    "Framed scene".to_owned()
+                } else {
+                    format!("Framed {count} node(s)")
+                });
+            }
+            None => {
+                self.viewport_camera = OrbitCamera::default();
+                self.status = Status::info("Framed scene");
+            }
+        }
+    }
+
+    /// Switches the persistent snap toggle ([`EditorState::snap`]).
+    pub fn toggle_snap(&mut self) {
+        self.snap = !self.snap;
+        self.status = Status::info(if self.snap { "Snap on" } else { "Snap off" });
+    }
+
+    /// Arms world or local space for the translate and rotate gizmos.
+    pub fn set_gizmo_space(&mut self, space: GizmoSpace) {
+        if self.gizmo_space != space {
+            self.gizmo_space = space;
+            // A drag's geometry was frozen with the old space; finishing it in the other
+            // one would apply a motion the user never saw.
+            self.drag = None;
+            self.status = Status::info(format!("{} space", space.name()));
+        }
+    }
+
+    /// Flips between world and local gizmo space.
+    pub fn toggle_gizmo_space(&mut self) {
+        self.set_gizmo_space(self.gizmo_space.toggled());
+    }
+
+    /// Opens the rename prompt for `id`, seeded with its current name.
+    pub fn begin_rename(&mut self, id: EntityId) {
+        let Some(name) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.node(id))
+            .map(|node| node.name.clone())
+        else {
+            return;
+        };
+        self.rename = Some(RenameState { id, text: name });
+    }
+
+    /// Closes the rename prompt without touching the scene.
+    pub fn cancel_rename(&mut self) {
+        self.rename = None;
+    }
+
+    /// Renames the node in the prompt, as one `SetNode` undo step.
+    pub fn commit_rename(&mut self) {
+        let Some(RenameState { id, text }) = self.rename.take() else {
+            return;
+        };
+        let name = text.trim().to_owned();
+        if name.is_empty() {
+            self.report(Status::warning("A node needs a name"));
+            return;
+        }
+        let Some(before) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.node(id))
+            .cloned()
+        else {
+            return;
+        };
+        if before.name == name {
+            return;
+        }
+        let mut after = before.clone();
+        after.name = name.clone();
+        self.apply_command(Box::new(crate::editor::command::SetNode::new(
+            before,
+            after,
+            "Rename node",
+        )));
+        self.status = Status::info(format!("Renamed to {name}"));
     }
 
     /// Moves `id` under `new_parent`, reporting a refusal instead of panicking.
@@ -1585,5 +1796,150 @@ mod tests {
         // node in the scene.
         let scene = state.scene.as_ref().expect("scene");
         assert!(scene.node(state.primary().expect("selection")).is_some());
+    }
+
+    #[test]
+    fn copy_and_paste_clone_a_subtree_with_new_ids_as_one_undo_step() {
+        let mut state = EditorState::new();
+        state.new_scene();
+        state.select(Some(EntityId(1)));
+        state.create_node(crate::editor::node_edit::NewNodeKind::Cube);
+        let child = state.primary().expect("new cube selected");
+        assert_ne!(child, EntityId(1));
+
+        state.select(Some(EntityId(1)));
+        assert_eq!(state.copy_selected(), 2, "the cube and its child");
+        let before = state.scene.as_ref().expect("scene").nodes.len();
+        state.paste_clipboard();
+
+        let scene = state.scene.as_ref().expect("scene");
+        assert_eq!(scene.nodes.len(), before + 2);
+        assert_eq!(state.selected.len(), 2);
+        assert!(state
+            .selected
+            .iter()
+            .all(|id| *id != EntityId(1) && *id != child));
+        let root = state.selected[0];
+        let pasted_root = scene.node(root).expect("pasted root");
+        assert_eq!(pasted_root.parent, None, "a copied root stays a root");
+        assert_ne!(pasted_root.name, "Cube", "the copy gets a unique name");
+        let pasted_child = scene.node(state.selected[1]).expect("pasted child");
+        assert_eq!(pasted_child.parent, Some(root));
+
+        assert!(state.undo());
+        assert_eq!(state.scene.as_ref().expect("scene").nodes.len(), before);
+        assert!(state.redo());
+        assert_eq!(state.scene.as_ref().expect("scene").nodes.len(), before + 2);
+    }
+
+    #[test]
+    fn cut_removes_the_selection_and_paste_brings_it_back_with_a_new_id() {
+        let mut state = EditorState::new();
+        state.new_scene();
+        state.select(Some(EntityId(2)));
+        state.cut_selected();
+        assert!(
+            state
+                .scene
+                .as_ref()
+                .expect("scene")
+                .node(EntityId(2))
+                .is_none(),
+            "cut removed the light"
+        );
+        assert_eq!(state.clipboard.len(), 1);
+
+        state.paste_clipboard();
+        let scene = state.scene.as_ref().expect("scene");
+        assert_eq!(scene.nodes.len(), 3);
+        let restored = state.primary().expect("pasted node selected");
+        assert_ne!(restored, EntityId(2));
+        assert_eq!(scene.node(restored).expect("restored").name, "Sun");
+    }
+
+    #[test]
+    fn select_all_picks_every_node_and_frame_selected_zooms_to_the_selection() {
+        let mut state = EditorState::new();
+        state.new_scene();
+        state.select_all();
+        assert_eq!(state.selected.len(), 3);
+
+        state.select(Some(EntityId(1)));
+        state.viewport_camera = OrbitCamera::looking_at(glam::Vec3::new(0.0, 0.5, 0.0), 60.0);
+        state.frame_selected();
+        assert!(
+            state.viewport_camera.distance < 20.0,
+            "framing pulled the camera in, got {}",
+            state.viewport_camera.distance
+        );
+    }
+
+    #[test]
+    fn renaming_a_node_is_one_undo_step_and_an_empty_name_is_refused() {
+        let mut state = EditorState::new();
+        state.new_scene();
+        state.begin_rename(EntityId(1));
+        assert_eq!(state.rename.as_ref().expect("prompt").text, "Cube");
+        state.rename.as_mut().expect("prompt").text = "  Hero Cube  ".to_owned();
+        state.commit_rename();
+        assert_eq!(
+            state
+                .scene
+                .as_ref()
+                .expect("scene")
+                .node(EntityId(1))
+                .expect("cube")
+                .name,
+            "Hero Cube"
+        );
+        assert!(state.rename.is_none());
+        assert_eq!(state.commands.depth(), 1);
+
+        state.begin_rename(EntityId(1));
+        state.rename.as_mut().expect("prompt").text = "   ".to_owned();
+        state.commit_rename();
+        assert_eq!(
+            state
+                .scene
+                .as_ref()
+                .expect("scene")
+                .node(EntityId(1))
+                .expect("cube")
+                .name,
+            "Hero Cube",
+            "an empty name is refused"
+        );
+        assert!(state.rename.is_none());
+
+        assert!(state.undo());
+        assert_eq!(
+            state
+                .scene
+                .as_ref()
+                .expect("scene")
+                .node(EntityId(1))
+                .expect("cube")
+                .name,
+            "Cube"
+        );
+    }
+
+    #[test]
+    fn snap_and_gizmo_space_toggles_report_their_state() {
+        let mut state = EditorState::new();
+        state.new_scene();
+        assert!(!state.snap);
+        state.toggle_snap();
+        assert!(state.snap);
+        assert!(state.status.text.contains("Snap on"));
+        state.toggle_snap();
+        assert!(!state.snap);
+
+        assert_eq!(state.gizmo_space, GizmoSpace::World);
+        state.toggle_gizmo_space();
+        assert_eq!(state.gizmo_space, GizmoSpace::Local);
+        assert!(state.status.text.contains("local"));
+        state.set_gizmo_space(GizmoSpace::World);
+        assert_eq!(state.gizmo_space, GizmoSpace::World);
     }
 }

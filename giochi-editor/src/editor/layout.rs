@@ -128,6 +128,8 @@ pub fn draw(
             // strip of its own, because a strip would move the rectangle the camera was
             // aimed with every time a tool changed.
             let mut requested: Option<EditorMode> = None;
+            let mut toggle_snap = false;
+            let mut toggle_space = false;
             egui::Area::new(egui::Id::new("giochi-toolbar"))
                 .fixed_pos(rect.left_top() + egui::vec2(10.0, 8.0))
                 .order(egui::Order::Foreground)
@@ -159,11 +161,39 @@ pub fn draw(
                                         requested = Some(mode);
                                     }
                                 }
+                                ui.separator();
+                                if ui
+                                    .selectable_label(state.snap, "Snap")
+                                    .on_hover_text(
+                                        "Snap to 0.5 units, 15° and 0.1 scale. Hold Ctrl while \
+                                         dragging to snap without the toggle.",
+                                    )
+                                    .clicked()
+                                {
+                                    toggle_snap = true;
+                                }
+                                let local =
+                                    state.gizmo_space == crate::gizmos::GizmoSpace::Local;
+                                if ui
+                                    .selectable_label(local, if local { "Local" } else { "World" })
+                                    .on_hover_text(
+                                        "Gizmo axes: the scene's, or the selected node's own (X)",
+                                    )
+                                    .clicked()
+                                {
+                                    toggle_space = true;
+                                }
                             });
                         });
                 });
             if let Some(mode) = requested {
                 state.set_mode(mode);
+            }
+            if toggle_snap {
+                state.toggle_snap();
+            }
+            if toggle_space {
+                state.toggle_gizmo_space();
             }
 
             match &state.scene {
@@ -184,8 +214,10 @@ pub fn draw(
                         rect.left_bottom() + egui::vec2(10.0, -8.0),
                         egui::Align2::LEFT_BOTTOM,
                         format!(
-                            "orbit RMB · pan MMB · zoom wheel · {} · dist {:.1}",
+                            "orbit RMB · pan MMB · zoom wheel · {} · {} space{} · dist {:.1}",
                             state.mode.name(),
+                            state.gizmo_space.name(),
+                            if state.snap { " · snap" } else { "" },
                             camera.distance
                         ),
                         egui::FontId::proportional(11.0),
@@ -351,6 +383,52 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
                     ui.close();
                 }
                 ui.separator();
+                let has_selection = !state.selected.is_empty();
+                let has_nodes = state
+                    .scene
+                    .as_ref()
+                    .is_some_and(|scene| !scene.nodes.is_empty());
+                if ui
+                    .add_enabled(
+                        has_selection,
+                        egui::Button::new("Cut").shortcut_text("Ctrl+X"),
+                    )
+                    .clicked()
+                {
+                    state.cut_selected();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        has_selection,
+                        egui::Button::new("Copy").shortcut_text("Ctrl+C"),
+                    )
+                    .clicked()
+                {
+                    state.copy_selected();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        !state.clipboard.is_empty(),
+                        egui::Button::new("Paste").shortcut_text("Ctrl+V"),
+                    )
+                    .clicked()
+                {
+                    state.paste_clipboard();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        has_nodes,
+                        egui::Button::new("Select All").shortcut_text("Ctrl+A"),
+                    )
+                    .clicked()
+                {
+                    state.select_all();
+                    ui.close();
+                }
+                ui.separator();
                 ui.menu_button("Create", |ui| {
                     for kind in crate::editor::node_edit::NEW_NODE_KINDS {
                         if ui.button(kind.label()).clicked() {
@@ -370,7 +448,6 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
                         }
                     }
                 });
-                let has_selection = !state.selected.is_empty();
                 if ui
                     .add_enabled(
                         has_selection,
@@ -398,6 +475,16 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
                 ui.checkbox(&mut state.panels.inspector, "Inspector");
                 ui.checkbox(&mut state.panels.asset_browser, "Asset Browser");
                 ui.separator();
+                if ui
+                    .add(egui::Button::new("Frame Selection").shortcut_text("F"))
+                    .on_hover_text(
+                        "Zoom to the selection, or to the whole scene when nothing is selected",
+                    )
+                    .clicked()
+                {
+                    state.frame_selected();
+                    ui.close();
+                }
                 if ui.button("Frame Scene").clicked() {
                     if let Some(scene) = &state.scene {
                         if let Some((min, max)) = scene.mesh_bounds() {
@@ -407,6 +494,28 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
                         }
                     }
                     ui.close();
+                }
+                ui.separator();
+                if ui
+                    .checkbox(&mut state.snap, "Snap to grid")
+                    .on_hover_text(
+                        "Translation 0.5, rotation 15°, scale 0.1 — Ctrl snaps while dragging",
+                    )
+                    .changed()
+                {
+                    state.status = Status::info(if state.snap { "Snap on" } else { "Snap off" });
+                }
+                let mut local = state.gizmo_space == crate::gizmos::GizmoSpace::Local;
+                if ui
+                    .checkbox(&mut local, "Local gizmo axes")
+                    .on_hover_text("Translate and rotate along the node's own axes (X)")
+                    .changed()
+                {
+                    state.set_gizmo_space(if local {
+                        crate::gizmos::GizmoSpace::Local
+                    } else {
+                        crate::gizmos::GizmoSpace::World
+                    });
                 }
             });
 
@@ -536,6 +645,63 @@ fn kind_name(kind: crate::settings::RecentKind) -> &'static str {
     }
 }
 
+/// The rename prompt: one text field, Enter or a button commits, Esc cancels.
+///
+/// A modal for the same reason the quit prompt is one: while a name is being typed,
+/// Delete, W and Ctrl+Z must be text, not scene edits.
+pub fn draw_rename_prompt(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
+    let Some(mut rename) = state.rename.take() else {
+        return;
+    };
+    let mut commit = false;
+    let mut cancel = false;
+    egui::Modal::new(egui::Id::new("giochi-rename-prompt")).show(ctx, |ui| {
+        ui.set_min_width(320.0);
+        let title = state
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.node(rename.id))
+            .map_or_else(
+                || "Rename node".to_owned(),
+                |node| format!("Rename “{}”", node.name),
+            );
+        ui.heading(title);
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut rename.text)
+                .desired_width(f32::INFINITY)
+                .hint_text("node name"),
+        );
+        response.request_focus();
+        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            commit = true;
+        }
+        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Rename").clicked() {
+                commit = true;
+            }
+            if ui.button("Cancel").clicked() {
+                cancel = true;
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Enter confirms · Esc cancels")
+                .small()
+                .color(theme.muted),
+        );
+    });
+    if commit {
+        state.rename = Some(rename);
+        state.commit_rename();
+    } else if !cancel {
+        state.rename = Some(rename);
+    }
+}
+
 /// The "save before quitting?" prompt.
 ///
 /// A modal window, not a status message: quitting is the one action that can destroy work,
@@ -588,9 +754,20 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+I", "import an asset"),
     ("Ctrl+Z", "undo"),
     ("Ctrl+Y / Ctrl+Shift+Z", "redo"),
+    (
+        "Ctrl+C / Ctrl+X / Ctrl+V",
+        "copy / cut / paste the selection",
+    ),
+    ("Ctrl+A", "select every node"),
     ("Ctrl+D", "duplicate the selection"),
     ("Del / Backspace", "delete the selection"),
     ("Q / W / E / R", "select / move / rotate / scale"),
+    ("X", "toggle world / local gizmo axes"),
+    ("F", "frame the selection"),
+    (
+        "Ctrl (while dragging)",
+        "snap to 0.5 units, 15° or 0.1 scale",
+    ),
     ("F2", "in-game console"),
     ("F5", "play preview"),
     ("Esc", "quit (when no text field or dialog owns the key)"),

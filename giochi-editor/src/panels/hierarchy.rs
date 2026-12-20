@@ -84,6 +84,68 @@ impl TreeSnapshot {
         self.nodes.is_empty()
     }
 
+    /// The subtree rows whose label contains `query`, plus the ancestors that keep them
+    /// reachable, re-indexed into a smaller snapshot.
+    ///
+    /// Matching is case-insensitive and substring-based, which is what the search field in
+    /// every tree view does. An empty query returns the snapshot unchanged.
+    pub fn filtered(&self, query: &str) -> Self {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return self.clone();
+        }
+        let mut keep = vec![false; self.nodes.len()];
+        for (index, node) in self.nodes.iter().enumerate() {
+            if !node.label.to_lowercase().contains(&needle) {
+                continue;
+            }
+            keep[index] = true;
+            let mut parent = node.parent;
+            while let Some(ancestor) = parent {
+                if keep[ancestor] {
+                    break;
+                }
+                keep[ancestor] = true;
+                parent = self.nodes[ancestor].parent;
+            }
+        }
+
+        let mut remap = vec![None; self.nodes.len()];
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        for (old, node) in self.nodes.iter().enumerate() {
+            if !keep[old] {
+                continue;
+            }
+            remap[old] = Some(nodes.len());
+            nodes.push(TreeNode {
+                id: node.id,
+                label: node.label.clone(),
+                kind: node.kind,
+                parent: None,
+                children: Vec::new(),
+            });
+        }
+        for (old, node) in self.nodes.iter().enumerate() {
+            let Some(new_index) = remap[old] else {
+                continue;
+            };
+            let Some(parent_old) = node.parent else {
+                continue;
+            };
+            let Some(parent_new) = remap[parent_old] else {
+                continue;
+            };
+            nodes[new_index].parent = Some(parent_new);
+            nodes[parent_new].children.push(new_index);
+        }
+        let roots = self
+            .roots
+            .iter()
+            .filter_map(|old| remap[*old])
+            .collect::<Vec<_>>();
+        Self { nodes, roots }
+    }
+
     /// The row at `index`.
     pub fn node(&self, index: usize) -> Option<&TreeNode> {
         self.nodes.get(index)
@@ -112,6 +174,8 @@ pub struct HierarchyAction {
     pub delete: Option<SceneNodeId>,
     /// Duplicate was chosen for a node.
     pub duplicate: Option<SceneNodeId>,
+    /// Rename was chosen for a node.
+    pub rename: Option<SceneNodeId>,
 }
 
 impl HierarchyAction {
@@ -124,6 +188,7 @@ impl HierarchyAction {
             && self.showcase.is_none()
             && self.delete.is_none()
             && self.duplicate.is_none()
+            && self.rename.is_none()
     }
 }
 
@@ -195,11 +260,28 @@ pub fn draw(
         );
     });
 
+    ui.add(
+        egui::TextEdit::singleline(&mut state.hierarchy_filter)
+            .desired_width(f32::INFINITY)
+            .hint_text("Search nodes…"),
+    );
+    let filtered = snapshot.filtered(&state.hierarchy_filter);
+
+    if filtered.is_empty() {
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("No node matches the search.")
+                .color(theme.muted)
+                .small(),
+        );
+        return action;
+    }
+
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for index in snapshot.roots.clone() {
-                draw_row(ui, &snapshot, index, icons, &selected, theme, &mut action);
+            for index in filtered.roots.clone() {
+                draw_row(ui, &filtered, index, icons, &selected, theme, &mut action);
             }
             // Dropping on the empty space below the tree moves a node to the root: the tree
             // is the only place in the editor where "outside everything" is reachable.
@@ -251,6 +333,10 @@ pub fn draw(
             state.select(Some(id));
         }
         state.duplicate_selected();
+    }
+    if let Some(id) = action.rename {
+        state.select(Some(id));
+        state.begin_rename(id);
     }
     if let Some((child, parent)) = action.reparent {
         state.reparent(child, parent);
@@ -379,11 +465,22 @@ fn row_interactions(
         .on_hover_text(format!("{} {}", node.kind, node.id));
 
     response.context_menu(|ui| {
-        if ui.button("Duplicate  Ctrl+D").clicked() {
+        if ui.button("Rename…").clicked() {
+            action.rename = Some(node.id);
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add(egui::Button::new("Duplicate").shortcut_text("Ctrl+D"))
+            .clicked()
+        {
             action.duplicate = Some(node.id);
             ui.close();
         }
-        if ui.button("Delete  Del").clicked() {
+        if ui
+            .add(egui::Button::new("Delete").shortcut_text("Del"))
+            .clicked()
+        {
             action.delete = Some(node.id);
             ui.close();
         }
@@ -540,6 +637,46 @@ mod tests {
             ..HierarchyAction::default()
         };
         assert!(!action.is_empty());
+        let action = HierarchyAction {
+            rename: Some(SceneNodeId(2)),
+            ..HierarchyAction::default()
+        };
+        assert!(!action.is_empty());
+    }
+
+    #[test]
+    fn filtering_keeps_matches_and_their_ancestors() {
+        let snapshot = TreeSnapshot::from_scene(&scene());
+        let filtered = snapshot.filtered("grand");
+        let labels: Vec<&str> = filtered
+            .nodes
+            .iter()
+            .map(|node| node.label.as_str())
+            .collect();
+        assert_eq!(labels, vec!["Root", "Child A", "Grandchild"]);
+        assert_eq!(filtered.roots.len(), 1);
+        assert_eq!(filtered.nodes[filtered.roots[0]].label, "Root");
+        let child = filtered
+            .nodes
+            .iter()
+            .find(|node| node.label == "Child A")
+            .expect("child");
+        assert_eq!(child.children.len(), 1);
+        assert_eq!(filtered.nodes[child.children[0]].label, "Grandchild");
+    }
+
+    #[test]
+    fn filtering_is_case_insensitive_and_matches_a_whole_branch() {
+        let snapshot = TreeSnapshot::from_scene(&scene());
+        let filtered = snapshot.filtered("child B");
+        let labels: Vec<&str> = filtered
+            .nodes
+            .iter()
+            .map(|node| node.label.as_str())
+            .collect();
+        assert_eq!(labels, vec!["Root", "Child B"]);
+        assert!(snapshot.filtered("  ").nodes.len() == snapshot.nodes.len());
+        assert!(snapshot.filtered("nothing").nodes.is_empty());
     }
 
     #[test]
