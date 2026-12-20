@@ -241,6 +241,8 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
         None => "none",
         Some(MeshSource::Primitive(Primitive::Cube { .. })) => "cube",
         Some(MeshSource::Primitive(Primitive::Sphere { .. })) => "sphere",
+        Some(MeshSource::Primitive(Primitive::Cylinder { .. })) => "cylinder",
+        Some(MeshSource::Primitive(Primitive::Cone { .. })) => "cone",
         Some(MeshSource::Primitive(Primitive::Plane { .. })) => "plane",
         Some(MeshSource::Obj(_)) => "obj",
         Some(MeshSource::Gltf(_)) => "gltf",
@@ -250,7 +252,9 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
     egui::ComboBox::from_id_salt("inspector-mesh-kind")
         .selected_text(&kind)
         .show_ui(ui, |ui| {
-            for option in ["none", "cube", "sphere", "plane", "obj", "gltf"] {
+            for option in [
+                "none", "cube", "sphere", "cylinder", "cone", "plane", "obj", "gltf",
+            ] {
                 changed |= ui
                     .selectable_value(&mut kind, option.to_owned(), option)
                     .changed();
@@ -263,6 +267,16 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
             "sphere" => Some(MeshSource::Primitive(Primitive::Sphere {
                 radius: 0.5,
                 rings: 16,
+                segments: 24,
+            })),
+            "cylinder" => Some(MeshSource::Primitive(Primitive::Cylinder {
+                radius: 0.5,
+                height: 1.0,
+                segments: 24,
+            })),
+            "cone" => Some(MeshSource::Primitive(Primitive::Cone {
+                radius: 0.5,
+                height: 1.0,
                 segments: 24,
             })),
             "plane" => Some(MeshSource::Primitive(Primitive::Plane {
@@ -305,6 +319,66 @@ pub fn mesh_editor(ui: &mut egui::Ui, mesh: &mut Option<MeshSource>) -> bool {
                         .speed(0.2)
                         .range(3..=128)
                         .prefix("rings "),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(segments)
+                        .speed(0.2)
+                        .range(3..=128)
+                        .prefix("segments "),
+                )
+                .changed();
+        }
+        Some(MeshSource::Primitive(Primitive::Cylinder {
+            radius,
+            height,
+            segments,
+        })) => {
+            changed |= ui
+                .add(
+                    egui::DragValue::new(radius)
+                        .speed(0.05)
+                        .range(0.01..=1000.0)
+                        .prefix("radius "),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(height)
+                        .speed(0.1)
+                        .range(0.01..=1000.0)
+                        .prefix("height "),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(segments)
+                        .speed(0.2)
+                        .range(3..=128)
+                        .prefix("segments "),
+                )
+                .changed();
+        }
+        Some(MeshSource::Primitive(Primitive::Cone {
+            radius,
+            height,
+            segments,
+        })) => {
+            changed |= ui
+                .add(
+                    egui::DragValue::new(radius)
+                        .speed(0.05)
+                        .range(0.01..=1000.0)
+                        .prefix("radius "),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(height)
+                        .speed(0.1)
+                        .range(0.01..=1000.0)
+                        .prefix("height "),
                 )
                 .changed();
             changed |= ui

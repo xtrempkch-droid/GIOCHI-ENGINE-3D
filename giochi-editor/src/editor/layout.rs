@@ -361,14 +361,20 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
                 });
                 let has_selection = !state.selected.is_empty();
                 if ui
-                    .add_enabled(has_selection, egui::Button::new("Duplicate  Ctrl+D"))
+                    .add_enabled(
+                        has_selection,
+                        egui::Button::new("Duplicate").shortcut_text("Ctrl+D"),
+                    )
                     .clicked()
                 {
                     state.duplicate_selected();
                     ui.close();
                 }
                 if ui
-                    .add_enabled(has_selection, egui::Button::new("Delete  Del"))
+                    .add_enabled(
+                        has_selection,
+                        egui::Button::new("Delete").shortcut_text("Del"),
+                    )
                     .clicked()
                 {
                     state.delete_selected();
@@ -395,7 +401,7 @@ fn menu_bar(ctx: &egui::Context, state: &mut EditorState, theme: &EditorTheme) {
 
             ui.menu_button("Play", |ui| {
                 if ui
-                    .add(egui::Button::new("Play  F5").shortcut_text("F5"))
+                    .add(egui::Button::new("Play").shortcut_text("F5"))
                     .on_hover_text(
                         "Render the scene with the engine's 3D renderer in its own window. \
                          The editor stays as it is; Esc or the window's ✕ stops it.",

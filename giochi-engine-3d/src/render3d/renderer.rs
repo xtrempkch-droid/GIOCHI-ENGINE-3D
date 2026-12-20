@@ -753,6 +753,28 @@ impl RenderContext3D {
         self.create_mesh(&vertices, &indices)
     }
 
+    /// Uploads a procedural cylinder standing on Y.
+    pub fn create_cylinder_mesh(
+        &mut self,
+        radius: f32,
+        height: f32,
+        segments: u32,
+    ) -> Result3D<MeshHandle> {
+        let (vertices, indices) = crate::mesh::cylinder(radius, height, segments);
+        self.create_mesh(&vertices, &indices)
+    }
+
+    /// Uploads a procedural cone with its apex on +Y.
+    pub fn create_cone_mesh(
+        &mut self,
+        radius: f32,
+        height: f32,
+        segments: u32,
+    ) -> Result3D<MeshHandle> {
+        let (vertices, indices) = crate::mesh::cone(radius, height, segments);
+        self.create_mesh(&vertices, &indices)
+    }
+
     /// Loads an OBJ file and uploads it.
     ///
     /// The path is remembered, which is what makes [`Self::reload_mesh`] possible.

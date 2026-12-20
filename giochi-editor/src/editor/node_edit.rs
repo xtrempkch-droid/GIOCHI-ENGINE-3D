@@ -31,6 +31,10 @@ pub enum NewNodeKind {
     Cube,
     /// A unit sphere.
     Sphere,
+    /// A cylinder standing on Y.
+    Cylinder,
+    /// A cone with its apex up.
+    Cone,
     /// A 4×4 plane on the floor.
     Plane,
     /// An empty, for grouping.
@@ -42,9 +46,11 @@ pub enum NewNodeKind {
 }
 
 /// Every kind, in the order the menu lists them.
-pub const NEW_NODE_KINDS: [NewNodeKind; 6] = [
+pub const NEW_NODE_KINDS: [NewNodeKind; 8] = [
     NewNodeKind::Cube,
     NewNodeKind::Sphere,
+    NewNodeKind::Cylinder,
+    NewNodeKind::Cone,
     NewNodeKind::Plane,
     NewNodeKind::Group,
     NewNodeKind::Light,
@@ -57,6 +63,8 @@ impl NewNodeKind {
         match self {
             Self::Cube => "Cube",
             Self::Sphere => "Sphere",
+            Self::Cylinder => "Cylinder",
+            Self::Cone => "Cone",
             Self::Plane => "Plane",
             Self::Group => "Group",
             Self::Light => "Light",
@@ -67,7 +75,7 @@ impl NewNodeKind {
     /// The icon the hierarchy uses for it.
     pub const fn icon(self) -> &'static str {
         match self {
-            Self::Cube | Self::Sphere | Self::Plane => "mesh",
+            Self::Cube | Self::Sphere | Self::Cylinder | Self::Cone | Self::Plane => "mesh",
             Self::Group => "group",
             Self::Light => "light",
             Self::Camera => "camera",
@@ -88,6 +96,22 @@ impl NewNodeKind {
                 node.mesh = Some(MeshSource::Primitive(Primitive::Sphere {
                     radius: 0.5,
                     rings: 16,
+                    segments: 24,
+                }));
+                node.transform.position = [0.0, 0.5, 0.0];
+            }
+            Self::Cylinder => {
+                node.mesh = Some(MeshSource::Primitive(Primitive::Cylinder {
+                    radius: 0.5,
+                    height: 1.0,
+                    segments: 24,
+                }));
+                node.transform.position = [0.0, 0.5, 0.0];
+            }
+            Self::Cone => {
+                node.mesh = Some(MeshSource::Primitive(Primitive::Cone {
+                    radius: 0.5,
+                    height: 1.0,
                     segments: 24,
                 }));
                 node.transform.position = [0.0, 0.5, 0.0];
@@ -355,7 +379,11 @@ mod tests {
             let node = create(&mut scene, kind, None, Some([1.0, 2.0, 3.0])).expect("created");
             assert_eq!(node.transform.position, [1.0, 2.0, 3.0]);
             match kind {
-                NewNodeKind::Cube | NewNodeKind::Sphere | NewNodeKind::Plane => {
+                NewNodeKind::Cube
+                | NewNodeKind::Sphere
+                | NewNodeKind::Cylinder
+                | NewNodeKind::Cone
+                | NewNodeKind::Plane => {
                     assert!(node.is_mesh(), "{kind:?} should be a mesh");
                 }
                 NewNodeKind::Group => {

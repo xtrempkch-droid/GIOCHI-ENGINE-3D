@@ -137,7 +137,7 @@ se vê. O mais próximo ao longo do raio ganha. A seleção é guardada por id e
 
 | Ação | Como |
 |---|---|
-| criar | o botão `+` no topo do painel, ou `Edit > Create` |
+| criar | o botão `+` no topo do painel, ou `Edit > Create` — cubo, esfera, cilindro, cone, plano, grupo, luz e câmara |
 | duplicar | `Ctrl+D`, `Edit > Duplicate`, ou o menu de contexto da linha |
 | apagar | `Del`/`Backspace`, `Edit > Delete`, ou o menu de contexto |
 | mudar de pai | arrastar uma linha para cima de outra; largar no espaço vazio move para a raiz |

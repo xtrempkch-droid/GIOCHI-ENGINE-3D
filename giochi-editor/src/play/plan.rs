@@ -54,6 +54,24 @@ pub enum MeshSpec {
         /// Vertical segments.
         segments: u32,
     },
+    /// A cylinder standing on Y.
+    Cylinder {
+        /// Radius in millimetres.
+        radius_mm: i32,
+        /// Height in millimetres.
+        height_mm: i32,
+        /// Side divisions.
+        segments: u32,
+    },
+    /// A cone with its apex on +Y.
+    Cone {
+        /// Base radius in millimetres.
+        radius_mm: i32,
+        /// Height in millimetres.
+        height_mm: i32,
+        /// Side divisions.
+        segments: u32,
+    },
     /// A plane on the XZ plane.
     Plane {
         /// Side length in millimetres.
@@ -93,6 +111,24 @@ impl MeshSpec {
                 rings: *rings,
                 segments: *segments,
             },
+            Primitive::Cylinder {
+                radius,
+                height,
+                segments,
+            } => Self::Cylinder {
+                radius_mm: millimetres(*radius),
+                height_mm: millimetres(*height),
+                segments: *segments,
+            },
+            Primitive::Cone {
+                radius,
+                height,
+                segments,
+            } => Self::Cone {
+                radius_mm: millimetres(*radius),
+                height_mm: millimetres(*height),
+                segments: *segments,
+            },
             Primitive::Plane { size, subdivisions } => Self::Plane {
                 size_mm: millimetres(*size),
                 subdivisions: *subdivisions,
@@ -127,6 +163,9 @@ impl MeshSpec {
         match self {
             Self::Cube { size } => *size as f32 / 1000.0,
             Self::Sphere { radius_mm, .. } => 2.0 * *radius_mm as f32 / 1000.0,
+            Self::Cylinder { radius_mm, .. } | Self::Cone { radius_mm, .. } => {
+                2.0 * *radius_mm as f32 / 1000.0
+            }
             Self::Plane { size_mm, .. } => *size_mm as f32 / 1000.0,
             Self::Obj { .. } | Self::Gltf { .. } => 1.0,
         }
@@ -150,6 +189,24 @@ impl MeshSpec {
             } => Some(Primitive::Sphere {
                 radius: *radius_mm as f32 / 1000.0,
                 rings: *rings,
+                segments: *segments,
+            }),
+            Self::Cylinder {
+                radius_mm,
+                height_mm,
+                segments,
+            } => Some(Primitive::Cylinder {
+                radius: *radius_mm as f32 / 1000.0,
+                height: *height_mm as f32 / 1000.0,
+                segments: *segments,
+            }),
+            Self::Cone {
+                radius_mm,
+                height_mm,
+                segments,
+            } => Some(Primitive::Cone {
+                radius: *radius_mm as f32 / 1000.0,
+                height: *height_mm as f32 / 1000.0,
                 segments: *segments,
             }),
             Self::Plane {

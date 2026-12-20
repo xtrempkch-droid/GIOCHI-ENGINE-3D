@@ -406,3 +406,70 @@ fn an_old_scene_without_the_pbr_fields_still_loads() {
     assert_eq!(material.roughness, 0.5, "the 'not set' marker");
     assert_eq!(material.shininess, 32.0, "and the shininess it had");
 }
+
+#[test]
+fn cylinder_and_cone_round_trip_through_json_with_defaults() {
+    let mut scene = Scene::new("shapes");
+    for primitive in [
+        Primitive::Cylinder {
+            radius: 0.75,
+            height: 2.0,
+            segments: 12,
+        },
+        Primitive::Cone {
+            radius: 1.25,
+            height: 0.5,
+            segments: 8,
+        },
+    ] {
+        let mut node = scene.add_node(SceneNode::new(SceneNodeId::new(0), "Shape"));
+        node.mesh = Some(MeshSource::Primitive(primitive));
+        scene.replace_node(node);
+    }
+
+    let text = scene.to_json().expect("serialised");
+    let reloaded = Scene::from_json(&text).expect("reloaded");
+    assert_eq!(
+        reloaded.nodes[0].mesh,
+        Some(MeshSource::Primitive(Primitive::Cylinder {
+            radius: 0.75,
+            height: 2.0,
+            segments: 12,
+        }))
+    );
+    assert_eq!(
+        reloaded.nodes[1].mesh,
+        Some(MeshSource::Primitive(Primitive::Cone {
+            radius: 1.25,
+            height: 0.5,
+            segments: 8,
+        }))
+    );
+
+    // A hand-written file may name only the kind: the defaults fill the rest.
+    let json = r#"{
+        "format": "giochi-scene",
+        "version": 1,
+        "nodes": [
+            {"id": 1, "name": "A", "mesh": {"primitive": {"kind": "cylinder"}}},
+            {"id": 2, "name": "B", "mesh": {"primitive": {"kind": "cone", "radius": 2.0}}}
+        ]
+    }"#;
+    let scene = Scene::from_json(json).expect("defaults load");
+    assert_eq!(
+        scene.nodes[0].mesh,
+        Some(MeshSource::Primitive(Primitive::Cylinder {
+            radius: 0.5,
+            height: 1.0,
+            segments: 24,
+        }))
+    );
+    assert_eq!(
+        scene.nodes[1].mesh,
+        Some(MeshSource::Primitive(Primitive::Cone {
+            radius: 2.0,
+            height: 1.0,
+            segments: 24,
+        }))
+    );
+}

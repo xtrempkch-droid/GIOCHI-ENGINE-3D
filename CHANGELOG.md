@@ -6,6 +6,27 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Adicionado — primitivas `cylinder` e `cone` (cena, motor 3D, editor e racer)
+
+O editor criava cubos, esferas e planos; uma cena precisava de mais formas para nascer
+sem importar modelos. `Primitive` ganha `Cylinder { radius, height, segments }` e
+`Cone { radius, height, segments }`, ambos de pé no eixo Y e centrados na origem:
+
+- `giochi-engine-3d` gera os dois (`mesh::primitives::{cylinder, cone}`) e o renderer
+  ganha `create_cylinder_mesh`/`create_cone_mesh`. O formato de cena aceita as duas
+  `kind`s com defaults (`radius` 0.5, `height` 1.0, `segments` 24), por isso uma cena
+  escrita à mão com só `{"kind": "cylinder"}` carrega.
+- O editor lista as duas no menu de criar (hierarquia e Edit > Create) e o inspector
+  edita radius/height/segments; o preview 3D (play-in-editor) desenha-as.
+- O racer reconhece-as como cenário (`DrawShape::Primitive`) e usa uma cápsula como
+  colisor, a forma sólida mais próxima do cilindro.
+
+### Corrigido — atalhos duplicados no menu (editor)
+
+`Play  F5`, `Duplicate  Ctrl+D` e `Delete  Del` escreviam o atalho no próprio rótulo
+**e** na coluna de atalho do egui, mostrando `F5`/`Ctrl+D`/`Del` duas vezes. Os rótulos
+ficam só com o nome; a coluna continua a mostrar o atalho.
+
 Nada por enquanto. O conteúdo anterior deste bloco foi liberado em 0.5.9.
 
 ## [0.5.9] — 2026-12-13

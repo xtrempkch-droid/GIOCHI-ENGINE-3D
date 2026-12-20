@@ -305,6 +305,14 @@ pub(crate) fn primitive_half_extents(shape: &DrawShape) -> (f32, f32, f32) {
             let radius = radius.abs();
             (radius, radius, radius)
         }
+        DrawShape::Primitive(Primitive::Cylinder { radius, height, .. }) => {
+            let radius = radius.abs();
+            (radius, height.abs() * 0.5, radius)
+        }
+        DrawShape::Primitive(Primitive::Cone { radius, height, .. }) => {
+            let radius = radius.abs();
+            (radius, height.abs() * 0.5, radius)
+        }
         DrawShape::Primitive(Primitive::Plane { size, .. }) => {
             (size.abs() * 0.5, 0.0, size.abs() * 0.5)
         }
@@ -328,6 +336,16 @@ fn upload_shape(
             rings,
             segments,
         }) => render.create_sphere_mesh(radius.abs(), *rings, *segments)?,
+        DrawShape::Primitive(Primitive::Cylinder {
+            radius,
+            height,
+            segments,
+        }) => render.create_cylinder_mesh(radius.abs(), height.abs(), *segments)?,
+        DrawShape::Primitive(Primitive::Cone {
+            radius,
+            height,
+            segments,
+        }) => render.create_cone_mesh(radius.abs(), height.abs(), *segments)?,
         DrawShape::Primitive(Primitive::Plane { size, subdivisions }) => {
             render.create_plane_mesh(size.abs(), *subdivisions)?
         }

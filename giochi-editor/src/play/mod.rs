@@ -144,6 +144,16 @@ pub fn play(
                         rings,
                         segments,
                     }) => render.create_sphere_mesh(radius, rings, segments),
+                    Some(giochi_engine_3d::scene::Primitive::Cylinder {
+                        radius,
+                        height,
+                        segments,
+                    }) => render.create_cylinder_mesh(radius, height, segments),
+                    Some(giochi_engine_3d::scene::Primitive::Cone {
+                        radius,
+                        height,
+                        segments,
+                    }) => render.create_cone_mesh(radius, height, segments),
                     Some(giochi_engine_3d::scene::Primitive::Plane { size, subdivisions }) => {
                         render.create_plane_mesh(size, subdivisions)
                     }

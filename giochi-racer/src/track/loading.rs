@@ -290,6 +290,19 @@ fn collider_for(shape: &DrawShape, world: &Transform3D) -> Option<StaticCollider
             position: world.position,
             rotation: world.rotation,
         },
+        DrawShape::Primitive(Primitive::Cylinder { radius, height, .. })
+        | DrawShape::Primitive(Primitive::Cone { radius, height, .. }) => {
+            // A capsule is the closest solid shape: it shares the round footprint and
+            // the vertical extent. A cone is over-estimated by its base cylinder, which
+            // is the safe direction for a collider.
+            let radius = radius.abs() * scale.max_element();
+            let half_height = ((height.abs() * 0.5 - radius).max(0.0) * scale.y).max(0.0);
+            StaticCollider {
+                shape: ColliderShape::capsule(half_height, radius.max(1e-3)),
+                position: world.position,
+                rotation: world.rotation,
+            }
+        }
         DrawShape::Primitive(Primitive::Plane { .. }) => {
             let half_thickness = PLANE_THICKNESS * 0.5;
             StaticCollider {

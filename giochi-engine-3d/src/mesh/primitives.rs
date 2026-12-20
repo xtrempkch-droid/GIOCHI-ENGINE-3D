@@ -215,6 +215,166 @@ pub fn sphere(radius: f32, rings: u32, segments: u32) -> (Vec<Vertex>, Vec<u32>)
     (vertices, indices)
 }
 
+/// Vertices and indices of a cylinder standing on the Y axis, centred on the origin.
+///
+/// `radius` is the cylinder's radius, `height` its extent along Y, `segments` the number
+/// of sides. Flat shading: the side carries one radial normal per side, and each cap has
+/// its own ring plus a centre vertex, so a lit cylinder reads as a cylinder and not as a
+/// bloated cube.
+pub fn cylinder(radius: f32, height: f32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
+    let segments = segments.max(3);
+    let half = height * 0.5;
+
+    // The side ring is duplicated at the seam so the UVs run 0..=1 around without
+    // wrapping backwards on the last side (the same trick the sphere uses).
+    let mut vertices = Vec::with_capacity(((segments + 1) * 2 + (segments + 2) * 2) as usize);
+    for segment in 0..=segments {
+        let angle = std::f32::consts::TAU * segment as f32 / segments as f32;
+        let (sin, cos) = angle.sin_cos();
+        let normal = [cos, 0.0, sin];
+        let uv = [segment as f32 / segments as f32, 0.0];
+        vertices.push(Vertex::new([cos * radius, -half, sin * radius], normal, uv));
+        vertices.push(Vertex::new(
+            [cos * radius, half, sin * radius],
+            normal,
+            [uv[0], 1.0],
+        ));
+    }
+
+    // Side: two triangles per side, counter-clockwise seen from outside. The order
+    // (bottom_0, top_0, top_1) and (bottom_0, top_1, bottom_1) is what points the
+    // geometric normal along the radial normal.
+    let mut indices = Vec::with_capacity((segments * 6 + segments * 3 * 2) as usize);
+    for segment in 0..segments {
+        let bottom_0 = segment * 2;
+        let top_0 = bottom_0 + 1;
+        let bottom_1 = bottom_0 + 2;
+        let top_1 = bottom_0 + 3;
+        indices.extend_from_slice(&[bottom_0, top_0, top_1, bottom_0, top_1, bottom_1]);
+    }
+
+    // Caps: a centre vertex and a ring per cap, fanned. The top winds counter-clockwise
+    // seen from +Y; the bottom is mirrored so its normal points down.
+    let base = vertices.len() as u32;
+    let top_center = base;
+    vertices.push(Vertex::new([0.0, half, 0.0], [0.0, 1.0, 0.0], [0.5, 0.5]));
+    for segment in 0..=segments {
+        let angle = std::f32::consts::TAU * segment as f32 / segments as f32;
+        let (sin, cos) = angle.sin_cos();
+        vertices.push(Vertex::new(
+            [cos * radius, half, sin * radius],
+            [0.0, 1.0, 0.0],
+            [(cos + 1.0) * 0.5, (sin + 1.0) * 0.5],
+        ));
+    }
+    let top_ring = base + 1;
+    for segment in 0..segments {
+        indices.extend_from_slice(&[top_center, top_ring + segment, top_ring + segment + 1]);
+    }
+
+    let base = vertices.len() as u32;
+    let bottom_center = base;
+    vertices.push(Vertex::new([0.0, -half, 0.0], [0.0, -1.0, 0.0], [0.5, 0.5]));
+    for segment in 0..=segments {
+        let angle = std::f32::consts::TAU * segment as f32 / segments as f32;
+        let (sin, cos) = angle.sin_cos();
+        vertices.push(Vertex::new(
+            [cos * radius, -half, sin * radius],
+            [0.0, -1.0, 0.0],
+            [(cos + 1.0) * 0.5, (sin + 1.0) * 0.5],
+        ));
+    }
+    let bottom_ring = base + 1;
+    for segment in 0..segments {
+        indices.extend_from_slice(&[
+            bottom_center,
+            bottom_ring + segment + 1,
+            bottom_ring + segment,
+        ]);
+    }
+
+    (vertices, indices)
+}
+
+/// Vertices and indices of a cone with its apex on +Y, centred on the origin.
+///
+/// `radius` is the base's radius, `height` the extent along Y, `segments` the number of
+/// sides. Flat shading, apex duplicated per side: a shared apex would interpolate the
+/// normal around the cone and make it look like a smooth ball.
+pub fn cone(radius: f32, height: f32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
+    let segments = segments.max(3);
+    let half = height * 0.5;
+    let apex = [0.0, half, 0.0];
+
+    // One side = two base corners + the apex, with the plane's own outward normal:
+    // `(bottom_1 - apex) × (bottom_0 - apex)` points out and up, which is what a
+    // flat-lit cone needs to read as a cone.
+    let mut vertices = Vec::with_capacity((segments * 3 + segments + 2) as usize);
+    let mut indices = Vec::with_capacity((segments * 3 + segments * 3) as usize);
+    for segment in 0..segments {
+        let angle_0 = std::f32::consts::TAU * segment as f32 / segments as f32;
+        let angle_1 = std::f32::consts::TAU * (segment + 1) as f32 / segments as f32;
+        let (sin_0, cos_0) = angle_0.sin_cos();
+        let (sin_1, cos_1) = angle_1.sin_cos();
+        let bottom_0 = [cos_0 * radius, -half, sin_0 * radius];
+        let bottom_1 = [cos_1 * radius, -half, sin_1 * radius];
+
+        let u = [
+            bottom_1[0] - apex[0],
+            bottom_1[1] - apex[1],
+            bottom_1[2] - apex[2],
+        ];
+        let v = [
+            bottom_0[0] - apex[0],
+            bottom_0[1] - apex[1],
+            bottom_0[2] - apex[2],
+        ];
+        let normal = normalise([
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]);
+
+        let u_0 = segment as f32 / segments as f32;
+        let u_1 = (segment + 1) as f32 / segments as f32;
+        let base = vertices.len() as u32;
+        vertices.push(Vertex::new(bottom_0, normal, [u_0, 0.0]));
+        vertices.push(Vertex::new(apex, normal, [(u_0 + u_1) * 0.5, 1.0]));
+        vertices.push(Vertex::new(bottom_1, normal, [u_1, 0.0]));
+        indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+
+    // The base disc, normal down: mirrored fan of the cylinder's top cap.
+    let base = vertices.len() as u32;
+    let center = base;
+    vertices.push(Vertex::new([0.0, -half, 0.0], [0.0, -1.0, 0.0], [0.5, 0.5]));
+    for segment in 0..=segments {
+        let angle = std::f32::consts::TAU * segment as f32 / segments as f32;
+        let (sin, cos) = angle.sin_cos();
+        vertices.push(Vertex::new(
+            [cos * radius, -half, sin * radius],
+            [0.0, -1.0, 0.0],
+            [(cos + 1.0) * 0.5, (sin + 1.0) * 0.5],
+        ));
+    }
+    let ring = base + 1;
+    for segment in 0..segments {
+        indices.extend_from_slice(&[center, ring + segment + 1, ring + segment]);
+    }
+
+    (vertices, indices)
+}
+
+/// A vector divided by its length, or zero when it has none.
+fn normalise(vector: [f32; 3]) -> [f32; 3] {
+    let length = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
+    if length.abs() < 1e-9 {
+        [0.0, 0.0, 0.0]
+    } else {
+        [vector[0] / length, vector[1] / length, vector[2] / length]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,5 +570,113 @@ mod tests {
             cross_y > 0.0,
             "the floor must wind counter-clockwise seen from +Y, got {cross_y}"
         );
+    }
+
+    #[test]
+    fn a_cylinder_is_closed_and_every_index_is_in_range() {
+        let (vertices, indices) = cylinder(0.5, 2.0, 12);
+
+        // 2 side vertices per seam segment + 14 top cap (centre + ring) + 14 bottom cap.
+        assert_eq!(vertices.len(), 2 * 13 + 14 + 14);
+        for index in &indices {
+            assert!(
+                (*index as usize) < vertices.len(),
+                "index {index} is out of range"
+            );
+        }
+        assert!(!indices.is_empty());
+
+        // The caps close the cylinder: the top and bottom centre vertices exist.
+        assert!(vertices
+            .iter()
+            .any(|vertex| vertex.position == [0.0, 1.0, 0.0]));
+        assert!(vertices
+            .iter()
+            .any(|vertex| vertex.position == [0.0, -1.0, 0.0]));
+    }
+
+    #[test]
+    fn every_cylinder_side_winds_around_the_axis_and_outwards() {
+        let (vertices, indices) = cylinder(1.0, 1.0, 16);
+
+        // The side is the first 2·(segments+1) vertices; walk each side's two triangles
+        // and check the geometric normal agrees with the declared radial normal.
+        for side in 0..16 {
+            let triangle = side * 2 * 3;
+            for corner in 0..2 {
+                let base = triangle + corner * 3;
+                let (a, b, c) = (
+                    vertices[indices[base] as usize].position,
+                    vertices[indices[base + 1] as usize].position,
+                    vertices[indices[base + 2] as usize].position,
+                );
+                let normal = vertices[indices[base] as usize].normal;
+                let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let cross = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let dot = cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2];
+                assert!(
+                    dot > 0.0,
+                    "side {side} winds inward: {cross:?} vs {normal:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cylinder_with_silly_subdivisions_still_produces_geometry() {
+        let (vertices, indices) = cylinder(1.0, 1.0, 0);
+
+        assert!(vertices.len() >= 14, "segments are clamped to 3");
+        assert!(!indices.is_empty());
+    }
+
+    #[test]
+    fn a_cone_is_closed_and_its_side_normals_lean_outwards() {
+        let (vertices, indices) = cone(0.5, 1.0, 10);
+
+        for index in &indices {
+            assert!((*index as usize) < vertices.len());
+        }
+        // Every side triangle: its declared normal must point out (positive radial dot
+        // with the edge midpoint) and up (positive Y).
+        for triangle in indices.chunks_exact(3).take(10) {
+            let a = vertices[triangle[0] as usize].position;
+            let normal = vertices[triangle[0] as usize].normal;
+            let midpoint = [
+                (a[0]
+                    + vertices[triangle[1] as usize].position[0]
+                    + vertices[triangle[2] as usize].position[0])
+                    / 3.0,
+                (a[1]
+                    + vertices[triangle[1] as usize].position[1]
+                    + vertices[triangle[2] as usize].position[1])
+                    / 3.0,
+                (a[2]
+                    + vertices[triangle[1] as usize].position[2]
+                    + vertices[triangle[2] as usize].position[2])
+                    / 3.0,
+            ];
+            let radial = [midpoint[0], 0.0, midpoint[2]];
+            let dot = normal[0] * radial[0] + normal[1] * radial[1] + normal[2] * radial[2];
+            assert!(dot > 0.0, "cone normal {normal:?} points inward");
+            assert!(normal[1] > 0.0, "cone normal {normal:?} does not lean up");
+        }
+        // The base centre exists and closes the cone.
+        assert!(vertices.iter().any(|vertex| {
+            vertex.normal == [0.0, -1.0, 0.0] && vertex.position == [0.0, -0.5, 0.0]
+        }));
+    }
+
+    #[test]
+    fn a_cone_with_silly_subdivisions_still_produces_geometry() {
+        let (vertices, indices) = cone(1.0, 1.0, 1);
+
+        assert!(vertices.len() >= 4 + 3, "one segment at least");
+        assert!(!indices.is_empty());
     }
 }

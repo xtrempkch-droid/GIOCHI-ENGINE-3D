@@ -122,11 +122,16 @@ fn a_duplicate_is_independent_of_its_original() {
 fn every_kind_can_be_created_and_deleted_without_leaving_debris() {
     let mut state = state_with_scene();
     let before = state.scene.as_ref().expect("scene").nodes.len();
+    let kinds = giochi_editor::editor::node_edit::NEW_NODE_KINDS.len();
     for kind in giochi_editor::editor::node_edit::NEW_NODE_KINDS {
         state.clear_selection();
         state.create_node(kind);
     }
-    assert_eq!(state.scene.as_ref().expect("scene").nodes.len(), before + 6);
+    assert_eq!(
+        state.scene.as_ref().expect("scene").nodes.len(),
+        before + kinds,
+        "one node per create-menu kind"
+    );
     // Select everything and delete it in one go.
     let ids: Vec<EntityId> = state
         .scene

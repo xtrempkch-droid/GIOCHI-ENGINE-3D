@@ -285,6 +285,30 @@ pub enum Primitive {
         #[serde(default = "default_subdivisions")]
         subdivisions: u32,
     },
+    /// A cylinder standing on the Y axis, centred on the origin.
+    Cylinder {
+        /// Radius.
+        #[serde(default = "half_unit")]
+        radius: f32,
+        /// Extent along Y.
+        #[serde(default = "unit_size")]
+        height: f32,
+        /// Side divisions.
+        #[serde(default = "default_segments")]
+        segments: u32,
+    },
+    /// A cone with its apex on +Y, centred on the origin.
+    Cone {
+        /// Base radius.
+        #[serde(default = "half_unit")]
+        radius: f32,
+        /// Extent along Y.
+        #[serde(default = "unit_size")]
+        height: f32,
+        /// Side divisions.
+        #[serde(default = "default_segments")]
+        segments: u32,
+    },
 }
 
 fn unit_size() -> f32 {

@@ -77,6 +77,20 @@ fn the_scene_reaches_the_three_d_renderer() {
                     } => render
                         .create_sphere_mesh(radius, rings, segments)
                         .expect("sphere"),
+                    giochi_engine_3d::scene::Primitive::Cylinder {
+                        radius,
+                        height,
+                        segments,
+                    } => render
+                        .create_cylinder_mesh(radius, height, segments)
+                        .expect("cylinder"),
+                    giochi_engine_3d::scene::Primitive::Cone {
+                        radius,
+                        height,
+                        segments,
+                    } => render
+                        .create_cone_mesh(radius, height, segments)
+                        .expect("cone"),
                     giochi_engine_3d::scene::Primitive::Plane { size, subdivisions } => {
                         render.create_plane_mesh(size, subdivisions).expect("plane")
                     }
