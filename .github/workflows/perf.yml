@@ -130,7 +130,17 @@ jobs:
         # reports all-zeros, and that falls back to the merge target.
         run: |
           set -euo pipefail
-          base="${{ github.event.before }}"
+          # `github.event.before` is only the parent of a push. On a `pull_request`
+          # event it is the *previous head* of the PR branch: after a rebase or
+          # force-push that commit is no longer reachable from any fetched ref, so
+          # `git worktree add` fails with "invalid reference". Measured on PR #30
+          # (2026-12-21): dependabot rebased and the job died on the old head
+          # bd0e298 instead of comparing against `main`. On a PR the baseline is the
+          # merge target, never the PR's own history.
+          base=""
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            base="${{ github.event.before }}"
+          fi
           if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
             base="origin/${{ github.base_ref || 'main' }}"
           fi
