@@ -97,60 +97,6 @@ fn finite_or(value: f32, fallback: f32, field: &str) -> f32 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use core::mem::{align_of, size_of};
-
-    #[test]
-    fn layout_is_c_compatible() {
-        assert_eq!(size_of::<Bloom>(), 4 + 4 + 4 + 8);
-        assert_eq!(align_of::<Bloom>(), 4);
-    }
-
-    #[test]
-    fn the_defaults_are_a_visible_but_not_blinding_glow() {
-        let bloom = Bloom::new();
-
-        assert!((0.0..=4.0).contains(&bloom.strength));
-        assert!((0.0..=1.0).contains(&bloom.threshold));
-        assert!((0.5..=4.0).contains(&bloom.radius));
-        assert_eq!(bloom._reserved, [0; 2]);
-    }
-
-    #[test]
-    fn sanitising_clamps_every_field() {
-        let bloom = Bloom::new()
-            .with_strength(99.0)
-            .with_threshold(-1.0)
-            .with_radius(0.0)
-            .sanitised();
-
-        assert_eq!(bloom.strength, 4.0);
-        assert_eq!(bloom.threshold, 0.0);
-        assert_eq!(bloom.radius, 0.5);
-    }
-
-    #[test]
-    fn non_finite_settings_become_usable() {
-        let mut bloom = Bloom::new();
-        bloom.strength = f32::NAN;
-        bloom.threshold = f32::INFINITY;
-        bloom.radius = f32::NEG_INFINITY;
-
-        let bloom = bloom.sanitised();
-        assert!(bloom.strength.is_finite());
-        assert!(bloom.threshold.is_finite());
-        assert!(bloom.radius.is_finite());
-    }
-
-    #[test]
-    fn sanitising_is_idempotent() {
-        let once = Bloom::new().with_strength(1.2).sanitised();
-        assert_eq!(once.sanitised(), once);
-    }
-}
-
 // ---- the GL pass ---------------------------------------------------------
 
 use glow::HasContext;
@@ -526,4 +472,58 @@ unsafe fn create_target(
     }
 
     Ok((framebuffer, texture))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::mem::{align_of, size_of};
+
+    #[test]
+    fn layout_is_c_compatible() {
+        assert_eq!(size_of::<Bloom>(), 4 + 4 + 4 + 8);
+        assert_eq!(align_of::<Bloom>(), 4);
+    }
+
+    #[test]
+    fn the_defaults_are_a_visible_but_not_blinding_glow() {
+        let bloom = Bloom::new();
+
+        assert!((0.0..=4.0).contains(&bloom.strength));
+        assert!((0.0..=1.0).contains(&bloom.threshold));
+        assert!((0.5..=4.0).contains(&bloom.radius));
+        assert_eq!(bloom._reserved, [0; 2]);
+    }
+
+    #[test]
+    fn sanitising_clamps_every_field() {
+        let bloom = Bloom::new()
+            .with_strength(99.0)
+            .with_threshold(-1.0)
+            .with_radius(0.0)
+            .sanitised();
+
+        assert_eq!(bloom.strength, 4.0);
+        assert_eq!(bloom.threshold, 0.0);
+        assert_eq!(bloom.radius, 0.5);
+    }
+
+    #[test]
+    fn non_finite_settings_become_usable() {
+        let mut bloom = Bloom::new();
+        bloom.strength = f32::NAN;
+        bloom.threshold = f32::INFINITY;
+        bloom.radius = f32::NEG_INFINITY;
+
+        let bloom = bloom.sanitised();
+        assert!(bloom.strength.is_finite());
+        assert!(bloom.threshold.is_finite());
+        assert!(bloom.radius.is_finite());
+    }
+
+    #[test]
+    fn sanitising_is_idempotent() {
+        let once = Bloom::new().with_strength(1.2).sanitised();
+        assert_eq!(once.sanitised(), once);
+    }
 }
