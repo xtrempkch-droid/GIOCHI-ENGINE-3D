@@ -51,6 +51,18 @@ updates:
             "version-update:semver-minor",
             "version-update:semver-major",
           ]
+      # `notify` is pinned to `=8.2.1` because `hot_reload` must stay at the engine's
+      # 1.86 floor (ADR-046): 8.2.2 declares 1.88 and 9.0.x declares 1.91, so even a
+      # patch would raise it. PR #32 (9.0.1) failed the MSRV gate for exactly that
+      # reason. Ignore every update type until the 1.86 floor can move; the gate stays
+      # as the backstop.
+      - dependency-name: "notify"
+        update-types:
+          [
+            "version-update:semver-patch",
+            "version-update:semver-minor",
+            "version-update:semver-major",
+          ]
     labels:
       - "dependencies"
 
