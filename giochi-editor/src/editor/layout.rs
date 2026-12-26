@@ -120,7 +120,11 @@ pub fn draw(
             // mutate the scene (this closure already holds `&mut state` for the panels,
             // and doing it here would nest the borrows).
             metrics.dropped_asset = ui
-                .interact(rect, egui::Id::new("giochi-viewport-drop"), egui::Sense::hover())
+                .interact(
+                    rect,
+                    egui::Id::new("giochi-viewport-drop"),
+                    egui::Sense::hover(),
+                )
                 .dnd_release_payload::<asset_browser::AssetDrag>()
                 .map(|payload| (*payload).clone());
 
@@ -172,8 +176,7 @@ pub fn draw(
                                 {
                                     toggle_snap = true;
                                 }
-                                let local =
-                                    state.gizmo_space == crate::gizmos::GizmoSpace::Local;
+                                let local = state.gizmo_space == crate::gizmos::GizmoSpace::Local;
                                 if ui
                                     .selectable_label(local, if local { "Local" } else { "World" })
                                     .on_hover_text(
@@ -202,11 +205,7 @@ pub fn draw(
                     ui.painter().text(
                         rect.left_top() + egui::vec2(10.0, 40.0),
                         egui::Align2::LEFT_TOP,
-                        format!(
-                            "{} — {} object(s)",
-                            scene.name,
-                            scene.nodes.len()
-                        ),
+                        format!("{} — {} object(s)", scene.name, scene.nodes.len()),
                         egui::FontId::proportional(12.0),
                         theme.muted,
                     );
