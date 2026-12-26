@@ -38,6 +38,19 @@ updates:
       - dependency-name: "egui"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # `image` is pinned to `=0.25.9` in the workspace manifest for the same reason:
+      # 0.25.10 declares Rust 1.88 and raises the `pure-rust-codecs` floor above the
+      # 1.86 `giochi-engine` promises (ADR-046). The bump is a semver patch, so a
+      # minor/major ignore would not stop it — and did not: PR #30 proposed 0.25.10
+      # and the MSRV gate failed exactly as designed. Ignore every update type until
+      # the 1.86 floor can move; `scripts/check-msrv.sh` stays as the backstop.
+      - dependency-name: "image"
+        update-types:
+          [
+            "version-update:semver-patch",
+            "version-update:semver-minor",
+            "version-update:semver-major",
+          ]
     labels:
       - "dependencies"
 
