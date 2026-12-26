@@ -105,7 +105,7 @@ tobj = "4"
 # `8.2.1`: caret would resolve to 8.2.2 and raise the floor again. `notify-types` comes
 # from the lockfile at 2.1.0 (1.85); 2.2.0 declares 1.88. The API used here
 # (`recommended_watcher`, `Watcher::watch`) has not changed since 5.
-notify = "=8.2.1"
+notify = "=9.0.1"
 # Phase 20/21. The pin is set by MSRV, not by novelty: turning `devtools` on must not
 # raise the workspace floor (ADR-046, ADR-052, ADR-061). Measured from the crates.io
 # index on 2026-11-17:
