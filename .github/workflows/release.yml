@@ -305,7 +305,7 @@ jobs:
           grep -q 'For version' "$work/include/giochi.h"
           echo "ARM64 archive layout OK"
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             artifacts/giochi-engine-x86_64-unknown-linux-gnu/giochi-engine-x86_64-unknown-linux-gnu.tar.gz
